@@ -47,6 +47,44 @@ class SchoolRepositoryImpl(
 
     private val syncMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
+    @Volatile
+    private var cachedRingsYearId: Long? = null
+    @Volatile
+    private var cachedRingStartTimes: Map<Pair<Long, Int>, String> = emptyMap()
+
+    private suspend fun loadRingStartTimes(): Map<Pair<Long, Int>, String> {
+        val existingYearId = cachedRingsYearId
+        if (existingYearId != null && existingYearId > 0L && cachedRingStartTimes.isNotEmpty()) {
+            return cachedRingStartTimes
+        }
+
+        val stateRes = apiClient.getState()
+        val yearId = stateRes.getOrNull()?.user?.currentPosition?.orgYearId
+        android.util.Log.d("YouSchoolRings", "Resolved orgYearId=$yearId")
+        if (yearId == null || yearId <= 0L) return cachedRingStartTimes
+
+        val schedulesRes = apiClient.getRingsUsing(yearId)
+        val schedules = schedulesRes.getOrNull()
+        if (schedules == null) {
+            android.util.Log.w("YouSchoolRings", "getRingsUsing($yearId) failed: ${schedulesRes.exceptionOrNull()?.message}")
+            return cachedRingStartTimes
+        }
+        val map = mutableMapOf<Pair<Long, Int>, String>()
+        for (schedule in schedules) {
+            for (slot in schedule.rings.sortedBy { it.shiftNum }) {
+                val formatted = org.youschool.app.ui.util.LessonTimeFormatter.formatRingStartTime(slot.date1)
+                if (formatted != null) {
+                    map.putIfAbsent(schedule.id to slot.num, formatted)
+                }
+            }
+        }
+        android.util.Log.d("YouSchoolRings", "Loaded ${map.size} ring slots from ${schedules.size} schedules")
+        if (map.isNotEmpty()) {
+            cachedRingsYearId = yearId
+            cachedRingStartTimes = map
+        }
+        return map
+    }
 
     override suspend fun getMessageThreads(before: Long?) = apiClient.getMessageThreads(before)
     override suspend fun getMessageThread(id: Long) = apiClient.getMessageThread(id)
@@ -276,6 +314,11 @@ class SchoolRepositoryImpl(
                 if (response.isSuccess) {
                     if (authManager.getUserId() != userId) return@withContext Result.failure(Exception("Аккаунт изменился"))
                     val lessonsDto = response.getOrNull()?.lesson ?: emptyList()
+                    val ringStartTimes = if (lessonsDto.any { it.rngId != null && it.numInDay > 0 }) {
+                        loadRingStartTimes()
+                    } else {
+                        emptyMap()
+                    }
                     val entities = lessonsDto.map { dto ->
                         var homeworkText = ""
                         val filesList = mutableListOf<FileDto>()
@@ -310,6 +353,19 @@ class SchoolRepositoryImpl(
                             }
                         }
 
+                        val ringStart = if (dto.rngId != null && dto.numInDay > 0) {
+                            ringStartTimes[dto.rngId to dto.numInDay]
+                        } else null
+                        val startTime = org.youschool.app.ui.util.LessonTimeFormatter.extractStartTime(
+                            dateMillis = dto.date,
+                            isOdod = dto.isODOD,
+                            numInDay = dto.numInDay,
+                            ringStartTime = ringStart,
+                            startRaw = dto.start ?: dto.startTime ?: dto.startDt,
+                            timeRaw = dto.time,
+                            bellRaw = dto.bell
+                        )
+
                         LessonEntity(
                             id = dto.id,
                             dateMillis = dto.date ?: startOfDay,
@@ -323,7 +379,8 @@ class SchoolRepositoryImpl(
                             homeworkFilesJson = json.encodeToString(filesList),
                             gradeValue = null,
                             gradeWeight = null,
-                            homeworkPartId = homeworkPartId
+                            homeworkPartId = homeworkPartId,
+                            startTime = startTime
                         )
                     }
 
@@ -828,6 +885,8 @@ class SchoolRepositoryImpl(
 
     override fun logout() {
         val userId = authManager.getUserId()
+        cachedRingsYearId = null
+        cachedRingStartTimes = emptyMap()
         authManager.clear()
         NotificationHelper.cancelAll(context)
         org.youschool.app.core.notification.GradesNotificationScheduler.cancel(context)
@@ -929,7 +988,13 @@ class SchoolRepositoryImpl(
             gradeValue = gradeValue,
             gradeWeight = gradeWeight,
             grades = lessonGrades,
-            homeworkPartId = homeworkPartId
+            homeworkPartId = homeworkPartId,
+            startTime = startTime ?: if (numInDay <= 0) {
+                org.youschool.app.ui.util.LessonTimeFormatter.extractStartTime(
+                    dateMillis = dateMillis,
+                    numInDay = numInDay
+                )
+            } else null
         )
     }
 

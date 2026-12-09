@@ -37,6 +37,9 @@ object AppUpdateChecker {
 
     private const val TAG = "AppUpdateChecker"
     const val GITHUB_REPO_API = "https://api.github.com/repos/f02xygen/YouSchool/releases/latest"
+    private const val GITHUB_RELEASE_BY_TAG_API = "https://api.github.com/repos/f02xygen/YouSchool/releases/tags/"
+    private const val PREFS_NAME = "youschool_update_prefs"
+    private const val KEY_LAST_SEEN_VERSION = "last_seen_version"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -79,6 +82,86 @@ object AppUpdateChecker {
         } catch (e: Exception) {
             "0.0.0"
         }
+    }
+
+    fun getLastSeenVersion(context: Context): String? {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_SEEN_VERSION, null)
+    }
+
+    fun markVersionSeen(context: Context, versionName: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_SEEN_VERSION, versionName)
+            .apply()
+    }
+
+    fun formatReleaseNotes(rawMarkdown: String): String {
+        if (rawMarkdown.isBlank()) return ""
+        val lines = rawMarkdown.replace("\r\n", "\n").lines()
+        val formatted = lines.mapNotNull { line ->
+            val trimmed = line.trim()
+            if (trimmed.isBlank()) return@mapNotNull ""
+            if (trimmed.startsWith("**Full Changelog**:", ignoreCase = true)) return@mapNotNull null
+
+            var cleaned = trimmed
+                .replace(Regex("^#{1,6}\\s*"), "")
+                .replace(Regex("^[-*]\\s+"), "• ")
+                .replace("**", "")
+                .replace("__", "")
+                .replace("`", "")
+                .trim()
+
+            cleaned.takeIf { it.isNotBlank() }
+        }
+
+        return formatted
+            .joinToString("\n")
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
+    }
+
+    suspend fun fetchReleaseForVersion(versionName: String): AppRelease? = withContext(Dispatchers.IO) {
+        val clean = versionName.trim().removePrefix("v").removePrefix("V")
+        if (clean.isBlank()) return@withContext null
+
+        val candidateTags = listOf("v$clean", clean)
+        for (tag in candidateTags) {
+            try {
+                val request = Request.Builder()
+                    .url("$GITHUB_RELEASE_BY_TAG_API$tag")
+                    .header("User-Agent", "YouSchool-Android-App")
+                    .header("Accept", "application/vnd.github.v3+json")
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        val bodyStr = response.body?.string()
+                        if (!bodyStr.isNullOrBlank()) {
+                            val release = json.decodeFromString<GitHubRelease>(bodyStr)
+                            val notes = formatReleaseNotes(release.body)
+                            if (notes.isBlank()) return@withContext null
+
+                            val apkAsset = release.assets.firstOrNull {
+                                it.name.endsWith(".apk", ignoreCase = true)
+                            }
+                            val targetUrl = release.htmlUrl.ifBlank {
+                                "https://github.com/f02xygen/YouSchool/releases"
+                            }
+                            return@withContext AppRelease(
+                                versionName = clean,
+                                releaseUrl = targetUrl,
+                                apkDownloadUrl = apkAsset?.browserDownloadUrl,
+                                releaseNotes = notes
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error fetching release notes for $tag: ${e.message}")
+            }
+        }
+        return@withContext null
     }
 
     suspend fun checkForUpdate(

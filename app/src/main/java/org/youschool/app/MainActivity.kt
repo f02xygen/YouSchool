@@ -52,6 +52,7 @@ import org.youschool.app.core.update.AppRelease
 import org.youschool.app.core.update.AppUpdateChecker
 import org.youschool.app.ui.components.OfflineBanner
 import org.youschool.app.ui.components.UpdateNotificationBanner
+import org.youschool.app.ui.components.WhatsNewDialog
 import org.youschool.app.ui.screens.messages.MessagesScreen
 import org.youschool.app.ui.navigation.Screen
 import org.youschool.app.ui.screens.auth.AuthScreen
@@ -91,7 +92,10 @@ class MainActivity : ComponentActivity() {
                     OnboardingScreen(
                         themeManager = app.themeManager,
                         onFinish = {
-                            // Onboarding completed, themeSettings will update and transition to main UI
+                            AppUpdateChecker.markVersionSeen(
+                                this@MainActivity,
+                                AppUpdateChecker.getAppVersion(this@MainActivity)
+                            )
                         }
                     )
                 } else {
@@ -134,7 +138,21 @@ class MainActivity : ComponentActivity() {
 
                     var availableUpdate by remember { mutableStateOf<AppRelease?>(null) }
                     var isUpdateDismissed by remember { mutableStateOf(false) }
+                    var whatsNewRelease by remember { mutableStateOf<AppRelease?>(null) }
                     val context = LocalContext.current
+
+                    LaunchedEffect(Unit) {
+                        if (repository.isUserLoggedIn() && themeSettings.hasCompletedOnboarding) {
+                            val currentVersion = AppUpdateChecker.getAppVersion(context)
+                            val lastSeenVersion = AppUpdateChecker.getLastSeenVersion(context)
+                            if (lastSeenVersion != currentVersion) {
+                                val release = AppUpdateChecker.fetchReleaseForVersion(currentVersion)
+                                if (release != null) {
+                                    whatsNewRelease = release
+                                }
+                            }
+                        }
+                    }
 
                     LaunchedEffect(themeSettings.checkForUpdates) {
                         if (themeSettings.checkForUpdates && !isUpdateDismissed) {
@@ -295,6 +313,23 @@ class MainActivity : ComponentActivity() {
                                 .align(Alignment.BottomCenter)
                                 .padding(start = 16.dp, end = 16.dp, bottom = bannerBottomPadding)
                         )
+
+                        whatsNewRelease?.let { release ->
+                            WhatsNewDialog(
+                                release = release,
+                                onDismiss = {
+                                    AppUpdateChecker.markVersionSeen(context, release.versionName)
+                                    whatsNewRelease = null
+                                },
+                                onOpenGitHub = { url ->
+                                    AppUpdateChecker.markVersionSeen(context, release.versionName)
+                                    whatsNewRelease = null
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    } catch (_: Exception) {}
+                                }
+                            )
+                        }
                     }
                 }
             }

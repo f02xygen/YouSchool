@@ -57,6 +57,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import org.youschool.app.core.update.AppRelease
 import org.youschool.app.core.update.AppUpdateChecker
+import org.youschool.app.ui.components.WhatsNewDialog
 import org.youschool.app.ui.navigation.Screen
 import org.youschool.app.ui.components.BottomBarItemsEditor
 import org.youschool.app.ui.navigation.BottomBarConfig
@@ -105,7 +106,22 @@ fun ProfileScreen(
     val coroutineScope = rememberCoroutineScope()
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var updateFoundDialog by remember { mutableStateOf<AppRelease?>(null) }
+    var isLoadingWhatsNew by remember { mutableStateOf(false) }
+    var whatsNewDialogRelease by remember { mutableStateOf<AppRelease?>(null) }
     val currentAppVersion = remember { AppUpdateChecker.getAppVersion(context) }
+
+    whatsNewDialogRelease?.let { rel ->
+        WhatsNewDialog(
+            release = rel,
+            onDismiss = { whatsNewDialogRelease = null },
+            onOpenGitHub = { url ->
+                whatsNewDialogRelease = null
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (_: Exception) {}
+            }
+        )
+    }
 
     if (updateFoundDialog != null) {
         val rel = updateFoundDialog!!
@@ -1233,6 +1249,45 @@ fun ProfileScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Проверить сейчас")
                             }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    FilledTonalButton(
+                        onClick = {
+                            if (isLoadingWhatsNew) return@FilledTonalButton
+                            haptic.click()
+                            isLoadingWhatsNew = true
+                            coroutineScope.launch {
+                                val rel = AppUpdateChecker.fetchReleaseForVersion(currentAppVersion)
+                                isLoadingWhatsNew = false
+                                if (rel != null) {
+                                    whatsNewDialogRelease = rel
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Описание изменений для v$currentAppVersion не найдено на GitHub",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        if (isLoadingWhatsNew) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Загрузка...")
+                        } else {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Что нового в v$currentAppVersion")
                         }
                     }
                 }

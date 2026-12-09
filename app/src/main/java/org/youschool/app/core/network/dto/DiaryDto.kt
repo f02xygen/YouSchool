@@ -14,6 +14,12 @@ data class LessonDto(
     val date_d: String? = null,
     val numInDay: Int = 1,
     val isODOD: Int = 0,
+    val rngId: Long? = null,
+    val start: String? = null,
+    val startTime: String? = null,
+    val startDt: String? = null,
+    val time: String? = null,
+    val bell: String? = null,
     val unit: UnitDto? = null,
     val tp: TopicDto? = null,
     val teacher: TeacherDto? = null,
@@ -60,6 +66,23 @@ data class FileDto(
     val id: Long? = null,
     val fileName: String? = null,
     val variantId: Long? = null
+)
+
+@Serializable
+data class RingScheduleDto(
+    val id: Long,
+    val name: String? = null,
+    val orgId: Long? = null,
+    val rings: List<RingSlotDto> = emptyList()
+)
+
+@Serializable
+data class RingSlotDto(
+    val id: Long? = null,
+    val date1: Long? = null,
+    val date2: Long? = null,
+    val num: Int = 0,
+    val shiftNum: Int = 1
 )
 
 @Serializable

@@ -140,6 +140,10 @@ class EschoolApiClient(private val authManager: AuthManager) {
         }
     }
 
+    suspend fun getState(): Result<StateResponse> = executeWithAutoAuth { sessionId, route ->
+        getStateInternal(sessionId, route)
+    }
+
     private suspend fun getStateInternal(sessionId: String, route: String?): Result<StateResponse> = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
@@ -149,6 +153,7 @@ class EschoolApiClient(private val authManager: AuthManager) {
                 .build()
 
             val response = client.newCall(request).execute()
+            if (response.code == 401) return@withContext Result.failure(IOException("401 Unauthorized"))
             val body = response.body?.string() ?: return@withContext Result.failure(IOException("Пустой ответ профиля"))
             val state = json.decodeFromString<StateResponse>(body)
             Result.success(state)
@@ -385,6 +390,26 @@ class EschoolApiClient(private val authManager: AuthManager) {
                 val body = response.body?.string() ?: ""
                 val items = parsePeriodsJson(body, json)
                 Result.success(items)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    suspend fun getRingsUsing(yearId: Long): Result<List<RingScheduleDto>> {
+        return executeWithAutoAuth { sessionId, route ->
+            try {
+                val request = Request.Builder()
+                    .url("$baseUrl/dict/ringsUsing?yearId=$yearId")
+                    .get()
+                    .addHeader("Cookie", buildCookieHeader(sessionId, route))
+                    .build()
+
+                val response = client.newCall(request).execute()
+                if (response.code == 401) return@executeWithAutoAuth Result.failure(IOException("401 Unauthorized"))
+                val body = response.body?.string() ?: ""
+                val rings = json.decodeFromString<List<RingScheduleDto>>(body)
+                Result.success(rings)
             } catch (e: Exception) {
                 Result.failure(e)
             }

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -62,7 +63,8 @@ fun HomeworkSubmissionBottomSheet(
 
     var resultFiles by remember { mutableStateOf<List<HomeworkResultFile>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
-    var isUploading by remember { mutableStateOf(false) }
+    var uploadProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val isUploading = uploadProgress != null
     var downloadingFileId by remember { mutableStateOf<Long?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val pendingUploads by (if (partId != null) repository.getPendingHomeworkUploads(partId) else flowOf(emptyList())).collectAsState(initial = emptyList())
@@ -89,44 +91,90 @@ fun HomeworkSubmissionBottomSheet(
         refreshFiles()
     }
 
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null && partId != null) {
-            coroutineScope.launch {
-                isUploading = true
+    fun uploadSelectedUris(uris: List<Uri>) {
+        if (uris.isEmpty() || partId == null) return
+        coroutineScope.launch {
+            var uploadedCount = 0
+            var queuedCount = 0
+            var failedCount = 0
+            var lastError: String? = null
+
+            for ((index, uri) in uris.withIndex()) {
+                uploadProgress = (index + 1) to uris.size
+                var tempFile: File? = null
                 try {
-                    val tempFile = withContext(Dispatchers.IO) {
+                    tempFile = withContext(Dispatchers.IO) {
                         val fileName = getFileName(context, uri)
-                        val cacheFile = File(context.cacheDir, "upload_${System.currentTimeMillis()}_$fileName")
-                        context.contentResolver.openInputStream(uri)?.use { input ->
+                        val cacheFile = File(context.cacheDir, "upload_${System.currentTimeMillis()}_${index}_$fileName")
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: throw IllegalStateException("Не удалось открыть файл")
+                        input.use { stream ->
                             cacheFile.outputStream().use { output ->
-                                input.copyTo(output)
+                                stream.copyTo(output)
                             }
                         }
                         cacheFile
                     }
 
                     val uploadResult = repository.uploadHomeworkResult(partId, tempFile)
-                    isUploading = false
                     if (uploadResult.isSuccess) {
-                        Toast.makeText(context, "Файл успешно прикреплен к заданию!", Toast.LENGTH_SHORT).show()
-                        refreshFiles()
+                        uploadedCount++
+                        val uploadedFile = uploadResult.getOrNull()
+                        if (uploadedFile != null && resultFiles.none { it.fileId == uploadedFile.fileId }) {
+                            resultFiles = resultFiles + uploadedFile
+                        }
                     } else {
                         val enqueueRes = repository.enqueueHomeworkResultUpload(partId, tempFile)
                         if (enqueueRes.isSuccess) {
-                            Toast.makeText(context, "Файл сохранен! Он отправится учителю при появлении интернета", Toast.LENGTH_LONG).show()
+                            queuedCount++
                         } else {
-                            val err = uploadResult.exceptionOrNull()?.message ?: "Ошибка прикрепления файла"
-                            Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                            failedCount++
+                            lastError = uploadResult.exceptionOrNull()?.message
                         }
                     }
                 } catch (e: Exception) {
-                    isUploading = false
-                    Toast.makeText(context, "Ошибка чтения файла: ${e.message}", Toast.LENGTH_LONG).show()
+                    failedCount++
+                    lastError = e.message
+                } finally {
+                    try { tempFile?.delete() } catch (_: Exception) {}
                 }
             }
+
+            uploadProgress = null
+            if (uploadedCount > 0) {
+                refreshFiles()
+            }
+
+            val message = when {
+                uploadedCount > 0 && queuedCount == 0 && failedCount == 0 ->
+                    if (uploadedCount == 1) "Файл успешно прикреплен к заданию!" else "Прикреплено файлов: $uploadedCount"
+                queuedCount > 0 && uploadedCount == 0 && failedCount == 0 ->
+                    if (queuedCount == 1) "Файл сохранен! Он отправится учителю при появлении интернета"
+                    else "Файлы ($queuedCount) сохранены в очередь и отправятся при появлении интернета"
+                else -> buildString {
+                    if (uploadedCount > 0) append("Загружено: $uploadedCount. ")
+                    if (queuedCount > 0) append("В очереди: $queuedCount. ")
+                    if (failedCount > 0) append("Ошибок: $failedCount${lastError?.let { " ($it)" } ?: ""}")
+                }.trim().ifBlank { "Не удалось прикрепить файлы" }
+            }
+            Toast.makeText(
+                context,
+                message,
+                if (queuedCount > 0 || failedCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+            ).show()
         }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
+    ) { uris: List<Uri> ->
+        uploadSelectedUris(uris)
+    }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        uploadSelectedUris(uris)
     }
 
     ModalBottomSheet(
@@ -207,21 +255,26 @@ fun HomeworkSubmissionBottomSheet(
             }
 
             // Attached Solutions Section Title
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Прикрепленные решения (${resultFiles.size + pendingUploads.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+            Text(
+                text = "Прикрепленные решения (${resultFiles.size + pendingUploads.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
 
-                if (partId != null && !isUploading) {
+            if (partId != null && !isUploading) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilledTonalButton(
-                        onClick = { filePickerLauncher.launch("*/*") },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             Icons.Rounded.AddPhotoAlternate,
@@ -229,14 +282,29 @@ fun HomeworkSubmissionBottomSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Прикрепить", style = MaterialTheme.typography.labelMedium)
+                        Text("Фото", style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    FilledTonalButton(
+                        onClick = { filePickerLauncher.launch("*/*") },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.AttachFile,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Файлы", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (isUploading) {
+            val currentProgress = uploadProgress
+            if (currentProgress != null) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -245,19 +313,34 @@ fun HomeworkSubmissionBottomSheet(
                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                     )
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(14.dp)
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Text(
-                            text = "Отправка файла учителю на сервер...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Text(
+                                text = if (currentProgress.second > 1) {
+                                    "Отправка файла ${currentProgress.first} из ${currentProgress.second}..."
+                                } else {
+                                    "Отправка файла учителю на сервер..."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        if (currentProgress.second > 1) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { currentProgress.first.toFloat() / currentProgress.second.toFloat() },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }

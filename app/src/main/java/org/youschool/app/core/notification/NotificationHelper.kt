@@ -13,9 +13,6 @@ import androidx.core.content.ContextCompat
 import org.youschool.app.MainActivity
 import org.youschool.app.R
 import org.youschool.app.core.database.entities.GradeEntity
-import org.youschool.app.ui.screens.grades.formatGradeDisplayDate
-import org.youschool.app.ui.screens.grades.formatGradeWeight
-import java.util.Locale
 
 object NotificationHelper {
 
@@ -113,42 +110,23 @@ object NotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
 
+        val content = formatNewGradesNotification(newGrades)
+
         if (newGrades.size == 1) {
-            val grade = newGrades.first()
-            val title = "Новая оценка: ${grade.subject} (${grade.markVal})"
-            val lessonDay = formatGradeDisplayDate(grade.lessonDate)
-            val weightStr = formatGradeWeight(grade.weight)
-
-            val body = buildString {
-                if (grade.workType.isNotBlank()) append(grade.workType)
-                if (grade.weight > 0 && grade.weight != 1.0) {
-                    if (isNotEmpty()) append(" • ")
-                    append("Вес: $weightStr")
-                }
-                if (lessonDay.isNotBlank()) {
-                    if (isNotEmpty()) append(" • ")
-                    append("На урок: $lessonDay")
-                }
+            builder.setContentTitle(content.title)
+            if (content.summaryText.isNotBlank()) {
+                builder.setContentText(content.summaryText)
             }
-
-            builder.setContentTitle(title)
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
         } else {
-            val title = "Новые оценки (${newGrades.size})"
-            val summaryText = newGrades.take(3).joinToString(", ") { "${it.subject}: ${it.markVal}" }
-
             val inbox = NotificationCompat.InboxStyle()
-                .setBigContentTitle(title)
+                .setBigContentTitle(content.title)
 
-            newGrades.forEach { g ->
-                val weightStr = formatGradeWeight(g.weight)
-                val type = if (g.workType.isNotBlank()) g.workType else "Урок"
-                inbox.addLine("${g.subject}: ${g.markVal} (вес $weightStr, $type)")
+            content.lines.forEach { line ->
+                inbox.addLine(line)
             }
 
-            builder.setContentTitle(title)
-                .setContentText(summaryText)
+            builder.setContentTitle(content.title)
+                .setContentText(content.summaryText)
                 .setStyle(inbox)
         }
 
@@ -157,5 +135,30 @@ object NotificationHelper {
         } catch (e: SecurityException) {
             // Permission revoked concurrently
         }
+    }
+
+    internal data class GradeNotificationContent(
+        val title: String,
+        val summaryText: String,
+        val lines: List<String> = emptyList()
+    )
+
+    internal fun formatNewGradesNotification(newGrades: List<GradeEntity>): GradeNotificationContent {
+        if (newGrades.size == 1) {
+            val grade = newGrades.first()
+            return GradeNotificationContent(
+                title = "${grade.markVal} • ${grade.subject}",
+                summaryText = grade.workType.trim()
+            )
+        }
+
+        val title = "Новые оценки (${newGrades.size})"
+        val summaryText = newGrades.take(3).joinToString(", ") { "${it.markVal} ${it.subject}" }
+        val lines = newGrades.map { "${it.markVal} • ${it.subject}" }
+        return GradeNotificationContent(
+            title = title,
+            summaryText = summaryText,
+            lines = lines
+        )
     }
 }
