@@ -19,7 +19,8 @@ data class LessonEntity(
     val gradeValue: String?,
     val gradeWeight: Int?,
     val homeworkPartId: Long? = null,
-    val startTime: String? = null
+    val startTime: String? = null,
+    val workPartsJson: String = "[]"
 )
 
 @Entity(tableName = "grades")

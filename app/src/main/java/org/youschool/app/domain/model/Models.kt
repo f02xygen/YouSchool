@@ -1,5 +1,16 @@
 package org.youschool.app.domain.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class LessonWorkPart(
+    val partId: Long,
+    val category: String,
+    val name: String,
+    val weight: Double,
+    val colorHex: String? = null
+)
+
 data class Lesson(
     val id: Long,
     val dateMillis: Long,
@@ -15,7 +26,8 @@ data class Lesson(
     val gradeWeight: Int? = null,
     val grades: List<Grade> = emptyList(),
     val homeworkPartId: Long? = null,
-    val startTime: String? = null
+    val startTime: String? = null,
+    val workParts: List<LessonWorkPart> = emptyList()
 )
 
 data class HomeworkAttachment(

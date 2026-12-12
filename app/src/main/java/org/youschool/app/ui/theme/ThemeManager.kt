@@ -55,6 +55,11 @@ enum class GradeWeightPosition(val title: String, val example: String) {
     SUBSCRIPT("Нижний индекс", "5₂")
 }
 
+enum class PlannedWorkColorStyle(val title: String) {
+    MONOCHROME("Монохром"),
+    WEIGHT_GRADIENT("Градиент")
+}
+
 data class GradeCustomColors(
     val color5: Color = Grade5Color,
     val color4: Color = Grade4Color,
@@ -100,6 +105,8 @@ data class ThemeSettings(
     val weightGradientSettings: WeightGradientSettings = WeightGradientSettings(),
     val showGradeWeights: Boolean = true,
     val gradeWeightPosition: GradeWeightPosition = GradeWeightPosition.SUPERSCRIPT,
+    val showPlannedLessonWorks: Boolean = true,
+    val plannedWorkColorStyle: PlannedWorkColorStyle = PlannedWorkColorStyle.MONOCHROME,
     val checkForUpdates: Boolean = true,
     val hasCompletedOnboarding: Boolean = false
 )
@@ -163,6 +170,18 @@ object GradeColorCalculator {
         return bgColor to textColor
     }
 
+    fun calculateWeightBadgeColor(weight: Double, settings: ThemeSettings): Pair<Color, Color> {
+        val t = calculateWeightFactor(weight)
+        val bgColor = lerpColor(
+            settings.weightGradientSettings.startColor,
+            settings.weightGradientSettings.endColor,
+            t
+        )
+        val luminance = 0.299f * bgColor.red + 0.587f * bgColor.green + 0.114f * bgColor.blue
+        val textColor = if (luminance > 0.65f) Color(0xFF1C1B1F) else Color.White
+        return bgColor to textColor
+    }
+
     fun lerpColor(c1: Color, c2: Color, t: Float): Color {
         val clampedT = t.coerceIn(0f, 1f)
         return Color(
@@ -217,6 +236,9 @@ class ThemeManager(private val context: Context) {
         val showWeights = prefs.getBoolean("show_grade_weights", true)
         val weightPosName = prefs.getString("grade_weight_position", GradeWeightPosition.SUPERSCRIPT.name) ?: GradeWeightPosition.SUPERSCRIPT.name
         val weightPos = try { GradeWeightPosition.valueOf(weightPosName) } catch (e: Exception) { GradeWeightPosition.SUPERSCRIPT }
+        val showPlannedWorks = prefs.getBoolean("show_planned_lesson_works", true)
+        val plannedStyleName = prefs.getString("planned_work_color_style", PlannedWorkColorStyle.MONOCHROME.name) ?: PlannedWorkColorStyle.MONOCHROME.name
+        val plannedStyle = try { PlannedWorkColorStyle.valueOf(plannedStyleName) } catch (e: Exception) { PlannedWorkColorStyle.MONOCHROME }
         val checkUpdates = prefs.getBoolean("check_for_updates", true)
 
         return ThemeSettings(
@@ -237,6 +259,8 @@ class ThemeManager(private val context: Context) {
             weightGradientSettings = gradientSettings,
             showGradeWeights = showWeights,
             gradeWeightPosition = weightPos,
+            showPlannedLessonWorks = showPlannedWorks,
+            plannedWorkColorStyle = plannedStyle,
             checkForUpdates = checkUpdates,
             hasCompletedOnboarding = onboarding
         )
@@ -423,6 +447,16 @@ class ThemeManager(private val context: Context) {
     fun setGradeWeightPosition(position: GradeWeightPosition) {
         prefs.edit().putString("grade_weight_position", position.name).apply()
         _themeSettings.value = _themeSettings.value.copy(gradeWeightPosition = position)
+    }
+
+    fun setShowPlannedLessonWorks(show: Boolean) {
+        prefs.edit().putBoolean("show_planned_lesson_works", show).apply()
+        _themeSettings.value = _themeSettings.value.copy(showPlannedLessonWorks = show)
+    }
+
+    fun setPlannedWorkColorStyle(style: PlannedWorkColorStyle) {
+        prefs.edit().putString("planned_work_color_style", style.name).apply()
+        _themeSettings.value = _themeSettings.value.copy(plannedWorkColorStyle = style)
     }
 
     fun setCheckForUpdates(enabled: Boolean) {

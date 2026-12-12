@@ -48,11 +48,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import android.widget.Toast
+import org.youschool.app.core.auth.AuthPauseState
 import org.youschool.app.core.update.AppRelease
 import org.youschool.app.core.update.AppUpdateChecker
+import org.youschool.app.ui.components.AuthPauseBanner
 import org.youschool.app.ui.components.OfflineBanner
 import org.youschool.app.ui.components.UpdateNotificationBanner
 import org.youschool.app.ui.components.WhatsNewDialog
+import org.youschool.app.ui.screens.auth.EschoolCaptchaDialog
 import org.youschool.app.ui.screens.messages.MessagesScreen
 import org.youschool.app.ui.navigation.Screen
 import org.youschool.app.ui.screens.auth.AuthScreen
@@ -84,6 +88,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeSettings by app.themeManager.themeSettings.collectAsState()
             val syncStatus by app.syncManager.syncStatus.collectAsState()
+            val authPauseState by app.authManager.authPauseState.collectAsState()
             val haptic = rememberHaptic()
 
             YouSchoolTheme(settings = themeSettings) {
@@ -139,6 +144,9 @@ class MainActivity : ComponentActivity() {
                     var availableUpdate by remember { mutableStateOf<AppRelease?>(null) }
                     var isUpdateDismissed by remember { mutableStateOf(false) }
                     var whatsNewRelease by remember { mutableStateOf<AppRelease?>(null) }
+                    var showPauseCaptchaDialog by remember { mutableStateOf(false) }
+                    var isResumingAuth by remember { mutableStateOf(false) }
+                    val mainScope = rememberCoroutineScope()
                     val context = LocalContext.current
 
                     LaunchedEffect(Unit) {
@@ -192,7 +200,9 @@ class MainActivity : ComponentActivity() {
                             }
                         ) { innerPadding ->
                             CompositionLocalProvider(LocalBottomBarPadding provides bottomBarPadding) {
-                                val isBannerVisible = (syncStatus.isOfflineMode || syncStatus.isSyncing) && currentRoute != Screen.Auth.route
+                                val isOfflineVisible = (syncStatus.isOfflineMode || syncStatus.isSyncing) && currentRoute != Screen.Auth.route
+                                val isAuthPauseVisible = authPauseState != null && currentRoute != Screen.Auth.route
+                                val isTopBannerVisible = isOfflineVisible || isAuthPauseVisible
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -200,18 +210,53 @@ class MainActivity : ComponentActivity() {
                                             bottom = if (themeSettings.navBarStyle == NavigationBarStyle.STANDARD) innerPadding.calculateBottomPadding() else 0.dp
                                         )
                                 ) {
-                                    if (isBannerVisible) {
+                                    if (isAuthPauseVisible) {
+                                        AuthPauseBanner(
+                                            pauseState = authPauseState,
+                                            isResuming = isResumingAuth,
+                                            onSolveCaptcha = { showPauseCaptchaDialog = true },
+                                            onRetry = {
+                                                if (!isResumingAuth) {
+                                                    mainScope.launch {
+                                                        isResumingAuth = true
+                                                        val res = repository.resumeSession()
+                                                        isResumingAuth = false
+                                                        if (res.isSuccess) {
+                                                            app.syncManager.triggerSync()
+                                                            Toast.makeText(context, "Подключение восстановлено", Toast.LENGTH_SHORT).show()
+                                                        } else if (app.authManager.getAuthPauseState() == AuthPauseState.CaptchaRequired) {
+                                                            showPauseCaptchaDialog = true
+                                                        } else {
+                                                            Toast.makeText(
+                                                                context,
+                                                                res.exceptionOrNull()?.message ?: "Ограничение ещё действует",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onRelogin = {
+                                                repository.logout()
+                                                navController.navigate(Screen.Auth.route) {
+                                                    popUpTo(0) { inclusive = true }
+                                                }
+                                            },
+                                            modifier = Modifier.statusBarsPadding()
+                                        )
+                                    }
+                                    if (isOfflineVisible) {
                                         OfflineBanner(
                                             syncStatus = syncStatus,
                                             onRetrySync = { app.syncManager.triggerSync() },
-                                            modifier = Modifier.statusBarsPadding()
+                                            modifier = if (isAuthPauseVisible) Modifier else Modifier.statusBarsPadding()
                                         )
                                     }
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .then(
-                                                if (isBannerVisible) {
+                                                if (isTopBannerVisible) {
                                                     Modifier.consumeWindowInsets(WindowInsets.statusBars)
                                                 } else if (currentRoute == Screen.Auth.route) {
                                                     Modifier.statusBarsPadding()
@@ -313,6 +358,30 @@ class MainActivity : ComponentActivity() {
                                 .align(Alignment.BottomCenter)
                                 .padding(start = 16.dp, end = 16.dp, bottom = bannerBottomPadding)
                         )
+
+                        if (showPauseCaptchaDialog) {
+                            EschoolCaptchaDialog(
+                                onTokenReceived = { token ->
+                                    showPauseCaptchaDialog = false
+                                    mainScope.launch {
+                                        isResumingAuth = true
+                                        val res = repository.resumeSession(captchaToken = token)
+                                        isResumingAuth = false
+                                        if (res.isSuccess) {
+                                            app.syncManager.triggerSync()
+                                            Toast.makeText(context, "Подключение восстановлено", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                res.exceptionOrNull()?.message ?: "Не удалось подтвердить капчу",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                },
+                                onDismiss = { showPauseCaptchaDialog = false }
+                            )
+                        }
 
                         whatsNewRelease?.let { release ->
                             WhatsNewDialog(

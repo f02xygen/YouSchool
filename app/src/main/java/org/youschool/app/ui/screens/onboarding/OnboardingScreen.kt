@@ -35,9 +35,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
+import org.youschool.app.domain.model.LessonWorkPart
 import org.youschool.app.ui.components.BottomBarItemsEditor
 import org.youschool.app.ui.navigation.Screen
 import org.youschool.app.ui.screens.schedule.GradeBadge
+import org.youschool.app.ui.screens.schedule.PlannedWorkChip
 import org.youschool.app.ui.theme.*
 import org.youschool.app.ui.util.rememberHaptic
 
@@ -462,6 +464,7 @@ private fun StepThemeAndPalette(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StepGradeColorMode(
     themeManager: ThemeManager,
@@ -686,6 +689,114 @@ private fun StepGradeColorMode(
                                     themeManager.setGradeWeightPosition(pos)
                                 },
                                 label = { Text("${pos.title} (${pos.example})") },
+                                leadingIcon = if (isSelected) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                } else null,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = "Запланированные работы",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Показывать в расписании",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Виды работ и коэффициенты до выставления оценки",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.showPlannedLessonWorks,
+                        onCheckedChange = { show ->
+                            haptic.click()
+                            themeManager.setShowPlannedLessonWorks(show)
+                        }
+                    )
+                }
+
+                if (settings.showPlannedLessonWorks) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PlannedWorkChip(
+                            workPart = LessonWorkPart(1L, "RK", "Тест", 0.5),
+                            themeSettings = settings
+                        )
+                        PlannedWorkChip(
+                            workPart = LessonWorkPart(2L, "RK", "Опрос", 1.0),
+                            themeSettings = settings
+                        )
+                        PlannedWorkChip(
+                            workPart = LessonWorkPart(3L, "KR", "Зачёт", 1.75),
+                            themeSettings = settings
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = "Стиль коэффициента",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PlannedWorkColorStyle.values().forEach { style ->
+                            val isSelected = settings.plannedWorkColorStyle == style
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    haptic.tick()
+                                    themeManager.setPlannedWorkColorStyle(style)
+                                },
+                                label = {
+                                    Text(
+                                        text = style.title,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 leadingIcon = if (isSelected) {
                                     { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
                                 } else null,

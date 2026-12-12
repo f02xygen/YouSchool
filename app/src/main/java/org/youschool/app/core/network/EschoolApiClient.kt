@@ -1,16 +1,20 @@
 package org.youschool.app.core.network
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody
 import org.youschool.app.domain.model.*
@@ -24,12 +28,16 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.logging.HttpLoggingInterceptor
 import org.youschool.app.core.auth.AuthManager
+import org.youschool.app.core.auth.AuthPauseState
+import org.youschool.app.core.auth.EschoolClientProfile
 import org.youschool.app.core.network.dto.*
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class EschoolApiClient(private val authManager: AuthManager) {
+
+    private val loginMutex = Mutex()
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -40,6 +48,29 @@ class EschoolApiClient(private val authManager: AuthManager) {
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val original = chain.request()
+            val profile = authManager.getClientProfile()
+            val builder = original.newBuilder()
+                .header("User-Agent", userAgentFor(profile))
+            if (original.header("Accept") == null) {
+                builder.header("Accept", "application/json, text/plain, */*")
+            }
+            if (profile == EschoolClientProfile.WEB_CLIENT) {
+                if (original.header("Origin") == null) {
+                    builder.header("Origin", "https://app.eschool.center")
+                }
+                if (original.header("Referer") == null) {
+                    builder.header("Referer", "https://app.eschool.center/")
+                }
+            }
+            val response = chain.proceed(builder.build())
+            if (response.isSuccessful && !original.url.encodedPath.endsWith("/login")) {
+                val (newSession, newRoute) = extractSessionCookies(response.headers("Set-Cookie"))
+                authManager.updateSessionCookies(newSession, newRoute)
+            }
+            response
+        }
         .addInterceptor(HttpLoggingInterceptor().apply {
             level = HttpLoggingInterceptor.Level.BASIC
         })
@@ -49,29 +80,49 @@ class EschoolApiClient(private val authManager: AuthManager) {
 
     private val baseUrl = "https://app.eschool.center/ec-server"
 
-    private fun generateRandomAlphanumeric(length: Int): String {
-        val chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-        return (1..length).map { chars.random() }.joinToString("")
-    }
-
     suspend fun checkShowRecaptcha(username: String): Boolean = withContext(Dispatchers.IO) {
         try {
+            val url = "$baseUrl/showRecaptcha".toHttpUrl().newBuilder()
+                .addQueryParameter("username", username)
+                .build()
             val request = Request.Builder()
-                .url("$baseUrl/showRecaptcha?username=$username")
+                .url(url)
                 .get()
                 .build()
-            val response = client.newCall(request).execute()
-            response.body?.string()?.trim() == "true"
+            client.newCall(request).execute().use { response ->
+                response.body?.string()?.trim()?.equals("true", ignoreCase = true) == true
+            }
         } catch (e: Exception) {
             false
         }
     }
 
-    suspend fun login(username: String, passwordHash: String, captchaToken: String? = null): Result<StateResponse> = withContext(Dispatchers.IO) {
+    suspend fun login(
+        username: String,
+        passwordHash: String,
+        captchaToken: String? = null
+    ): Result<StateResponse> = loginInternal(
+        username = username,
+        passwordHash = passwordHash,
+        captchaToken = captchaToken,
+        allowWebFallback = true
+    )
+
+    private suspend fun loginInternal(
+        username: String,
+        passwordHash: String,
+        captchaToken: String?,
+        allowWebFallback: Boolean
+    ): Result<StateResponse> = withContext(Dispatchers.IO) {
         try {
-            val pushToken = generateRandomAlphanumeric(64)
-            val deviceId = generateRandomAlphanumeric(32)
-            val deviceJson = """{"cliType":"web","cliVer":"v.4441","pushToken":"$pushToken","deviceId":"$deviceId","deviceName":"Chrome","deviceModel":"130","cliOs":"Android","cliOsVer":null}"""
+            val profile = authManager.getClientProfile()
+            val deviceId = authManager.getOrCreateDeviceId()
+            val pushToken = authManager.getOrCreatePushToken(username)
+            val deviceJson = buildDeviceJson(
+                profile = profile,
+                deviceId = deviceId,
+                pushToken = pushToken
+            )
 
             val finalPassword = if (!captchaToken.isNullOrBlank()) passwordHash + captchaToken else passwordHash
 
@@ -84,56 +135,72 @@ class EschoolApiClient(private val authManager: AuthManager) {
             val request = Request.Builder()
                 .url("$baseUrl/login")
                 .post(formBody)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) Chrome/120.0.0.0 Mobile Safari/537.36")
-                .header("Accept", "application/json, text/plain, */*")
-                .header("Origin", "https://app.eschool.center")
-                .header("Referer", "https://app.eschool.center/")
                 .build()
 
             val response = client.newCall(request).execute()
             val responseBody = response.body?.string() ?: ""
 
             if (!response.isSuccessful) {
-                val errorDetail = when (responseBody.trim()) {
-                    "1" -> "Неверный логин или пароль"
-                    "3" -> "Требуется пройти капчу (войдите на сайте или подтвердите проверку)"
-                    "4" -> "Аккаунт заблокирован"
-                    "5" -> "Ошибка параметров устройства"
-                    else -> if (responseBody.isNotBlank()) "код $responseBody" else "код ${response.code}"
+                val trimmed = responseBody.trim()
+                if (trimmed == "5" && profile == EschoolClientProfile.ANDROID_APP && allowWebFallback) {
+                    authManager.setClientProfile(EschoolClientProfile.WEB_CLIENT, isAutoFallback = true)
+                    return@withContext loginInternal(
+                        username = username,
+                        passwordHash = passwordHash,
+                        captchaToken = captchaToken,
+                        allowWebFallback = false
+                    )
                 }
+
+                classifyLoginFailure(trimmed)?.let { pauseState ->
+                    authManager.setAuthPauseState(pauseState)
+                }
+
+                val errorDetail = formatLoginErrorMessage(trimmed, response.code)
                 return@withContext Result.failure(IOException("Ошибка авторизации: $errorDetail"))
             }
 
-            var sessionId: String? = null
-            var route: String? = null
-
-            val cookies = response.headers("Set-Cookie")
-            for (cookie in cookies) {
-                if (cookie.contains("JSESSIONID=")) {
-                    sessionId = cookie.substringAfter("JSESSIONID=").substringBefore(";")
-                }
-                if (cookie.contains("route=")) {
-                    route = cookie.substringAfter("route=").substringBefore(";")
-                }
-            }
-
+            val (sessionId, route) = extractSessionCookies(response.headers("Set-Cookie"))
             if (sessionId == null) {
                 return@withContext Result.failure(IOException("Не удалось получить сессионный токен"))
             }
 
             authManager.saveSession(sessionId, route)
 
-            // Запрашиваем состояние пользователя
             val stateResult = getStateInternal(sessionId, route)
+            if (stateResult.isSuccess) {
+                authManager.setAuthPauseState(null)
+            }
             stateResult
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
+    suspend fun reloginWithSavedCredentials(captchaToken: String? = null): Result<StateResponse> = withContext(Dispatchers.IO) {
+        loginMutex.withLock {
+            val login = authManager.getLogin()
+            val hash = authManager.getPasswordHash()
+            if (login.isNullOrBlank() || hash.isNullOrBlank()) {
+                return@withLock Result.failure(IOException("Пользователь не авторизован"))
+            }
+
+            if (captchaToken.isNullOrBlank() && checkShowRecaptcha(login)) {
+                authManager.setAuthPauseState(AuthPauseState.CaptchaRequired)
+                return@withLock Result.failure(IOException(pauseMessage(AuthPauseState.CaptchaRequired)))
+            }
+
+            login(login, hash, captchaToken)
+        }
+    }
+
     private fun buildCookieHeader(sessionId: String, route: String?): String {
+        val profile = authManager.getClientProfile()
         return buildString {
-            append("JSESSIONID=$sessionId; site_ver=app")
+            append("JSESSIONID=$sessionId")
+            if (profile == EschoolClientProfile.WEB_CLIENT) {
+                append("; site_ver=app")
+            }
             if (!route.isNullOrBlank()) {
                 append("; route=$route")
             }
@@ -163,37 +230,67 @@ class EschoolApiClient(private val authManager: AuthManager) {
     }
 
     private suspend fun <T> executeWithAutoAuth(block: suspend (sessionId: String, route: String?) -> Result<T>): Result<T> = withContext(Dispatchers.IO) {
+        authManager.getAuthPauseState()?.let { paused ->
+            return@withContext Result.failure(IOException(pauseMessage(paused)))
+        }
+
         var sessionId = authManager.getSessionId()
         var route = authManager.getRoute()
 
         if (sessionId.isNullOrBlank()) {
-            val login = authManager.getLogin()
-            val hash = authManager.getPasswordHash()
-            if (!login.isNullOrBlank() && !hash.isNullOrBlank()) {
-                val loginResult = login(login, hash)
-                if (loginResult.isFailure) {
-                    return@withContext Result.failure(loginResult.exceptionOrNull() ?: IOException("Ошибка входа"))
-                }
-                sessionId = authManager.getSessionId()
-                route = authManager.getRoute()
-            } else {
-                return@withContext Result.failure(IOException("Пользователь не авторизован"))
+            val relogin = ensureLoggedInInternal(failedSessionId = null)
+            if (relogin.isFailure) {
+                return@withContext Result.failure(relogin.exceptionOrNull() ?: IOException("Ошибка входа"))
             }
+            sessionId = authManager.getSessionId()
+            route = authManager.getRoute()
         }
 
         val firstAttempt = block(sessionId!!, route)
         if (firstAttempt.isFailure && firstAttempt.exceptionOrNull()?.message?.contains("401") == true) {
-            // Re-login on 401
-            val login = authManager.getLogin()
-            val hash = authManager.getPasswordHash()
-            if (!login.isNullOrBlank() && !hash.isNullOrBlank()) {
-                val loginResult = login(login, hash)
-                if (loginResult.isSuccess) {
-                    return@withContext block(authManager.getSessionId()!!, authManager.getRoute())
+            val relogin = ensureLoggedInInternal(failedSessionId = sessionId)
+            if (relogin.isSuccess) {
+                val refreshedSession = authManager.getSessionId()
+                if (!refreshedSession.isNullOrBlank()) {
+                    return@withContext block(refreshedSession, authManager.getRoute())
                 }
+            } else {
+                return@withContext Result.failure(relogin.exceptionOrNull() ?: firstAttempt.exceptionOrNull()!!)
             }
         }
         firstAttempt
+    }
+
+    private suspend fun ensureLoggedInInternal(failedSessionId: String?): Result<Unit> {
+        return loginMutex.withLock {
+            authManager.getAuthPauseState()?.let { paused ->
+                return@withLock Result.failure(IOException(pauseMessage(paused)))
+            }
+
+            val currentSession = authManager.getSessionId()
+            if (!currentSession.isNullOrBlank() && currentSession != failedSessionId) {
+                return@withLock Result.success(Unit)
+            }
+
+            val login = authManager.getLogin()
+            val hash = authManager.getPasswordHash()
+            if (login.isNullOrBlank() || hash.isNullOrBlank()) {
+                return@withLock Result.failure(IOException("Пользователь не авторизован"))
+            }
+
+            // Never send blind login attempts when the server already flags reCAPTCHA.
+            if (checkShowRecaptcha(login)) {
+                authManager.setAuthPauseState(AuthPauseState.CaptchaRequired)
+                return@withLock Result.failure(IOException(pauseMessage(AuthPauseState.CaptchaRequired)))
+            }
+
+            val loginResult = login(login, hash)
+            if (loginResult.isSuccess) {
+                Result.success(Unit)
+            } else {
+                Result.failure(loginResult.exceptionOrNull() ?: IOException("Ошибка входа"))
+            }
+        }
     }
 
     private suspend fun chatRequest(
@@ -423,6 +520,87 @@ class EschoolApiClient(private val authManager: AuthManager) {
             coerceInputValues = true
         }
 
+        internal const val ANDROID_USER_AGENT =
+            "Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/UQ1A.240205.004)"
+        internal const val WEB_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        internal fun userAgentFor(profile: EschoolClientProfile): String = when (profile) {
+            EschoolClientProfile.ANDROID_APP -> ANDROID_USER_AGENT
+            EschoolClientProfile.WEB_CLIENT -> WEB_USER_AGENT
+        }
+
+        internal fun buildDeviceJson(
+            profile: EschoolClientProfile,
+            deviceId: String,
+            pushToken: String
+        ): String {
+            return buildJsonObject {
+                put("cliType", profile.cliType)
+                when (profile) {
+                    EschoolClientProfile.ANDROID_APP -> {
+                        put("cliVer", "1.5.5")
+                        put("pushToken", pushToken)
+                        put("deviceId", deviceId)
+                        put("deviceName", "Google")
+                        put("deviceModel", "Pixel 8")
+                        put("cliOs", "Android")
+                        put("cliOsVer", "14")
+                    }
+                    EschoolClientProfile.WEB_CLIENT -> {
+                        put("cliVer", "v.4441")
+                        put("pushToken", pushToken)
+                        put("deviceId", deviceId)
+                        put("deviceName", "Chrome")
+                        put("deviceModel", "131")
+                        put("cliOs", "Android")
+                        put("cliOsVer", "14")
+                    }
+                }
+            }.toString()
+        }
+
+        internal fun extractSessionCookies(cookies: List<String>): Pair<String?, String?> {
+            var sessionId: String? = null
+            var route: String? = null
+            for (cookie in cookies) {
+                if (cookie.contains("JSESSIONID=")) {
+                    sessionId = cookie.substringAfter("JSESSIONID=").substringBefore(";").trim()
+                }
+                if (cookie.contains("route=")) {
+                    route = cookie.substringAfter("route=").substringBefore(";").trim()
+                }
+            }
+            return sessionId?.takeIf { it.isNotEmpty() } to route?.takeIf { it.isNotEmpty() }
+        }
+
+        internal fun classifyLoginFailure(trimmedBody: String): AuthPauseState? {
+            return when (trimmedBody) {
+                "1" -> AuthPauseState.CredentialsInvalid("Неверный логин или пароль")
+                "2" -> AuthPauseState.CredentialsInvalid("Истёк срок действия пароля")
+                "3" -> AuthPauseState.CaptchaRequired
+                "4" -> AuthPauseState.TemporarilyLocked
+                else -> null
+            }
+        }
+
+        internal fun formatLoginErrorMessage(trimmedBody: String, httpCode: Int): String {
+            return when (trimmedBody) {
+                "1" -> "Неверный логин или пароль"
+                "2" -> "Истёк срок действия пароля"
+                "3" -> "Требуется пройти капчу"
+                "4" -> "Вход временно ограничен сервером eSchool. Повторные попытки приостановлены"
+                "5" -> "Ошибка параметров устройства"
+                else -> if (trimmedBody.isNotBlank()) "код $trimmedBody" else "код $httpCode"
+            }
+        }
+
+        internal fun pauseMessage(state: AuthPauseState): String = when (state) {
+            AuthPauseState.CaptchaRequired -> "Требуется подтверждение капчи eSchool"
+            AuthPauseState.TemporarilyLocked -> "Вход временно ограничен eSchool; синхронизация на паузе"
+            is AuthPauseState.CredentialsInvalid -> state.message
+        }
+
         fun parsePeriodsJson(body: String, json: kotlinx.serialization.json.Json = defaultJson): List<PeriodItemDto> {
             return try {
                 val element = json.parseToJsonElement(body)
@@ -487,7 +665,6 @@ class EschoolApiClient(private val authManager: AuthManager) {
                     val request = Request.Builder()
                         .url(url)
                         .get()
-                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) Chrome/120.0.0.0 Mobile Safari/537.36")
                         .addHeader("Cookie", buildCookieHeader(sessionId, route))
                         .build()
 
@@ -528,9 +705,6 @@ class EschoolApiClient(private val authManager: AuthManager) {
                 val request = Request.Builder()
                     .url("$baseUrl/student/hw?partId=$partId&isDone=$doneVal$recheckParam")
                     .put(jsonBody.toRequestBody("application/json;charset=UTF-8".toMediaType()))
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) Chrome/120.0.0.0 Mobile Safari/537.36")
-                    .header("Origin", "https://app.eschool.center")
-                    .header("Referer", "https://app.eschool.center/")
                     .addHeader("Cookie", buildCookieHeader(sessionId, route))
                     .build()
 
@@ -553,7 +727,6 @@ class EschoolApiClient(private val authManager: AuthManager) {
                 val request = Request.Builder()
                     .url("$baseUrl/student/getLPartPupil?partId=$partId&prsId=$prsId")
                     .get()
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) Chrome/120.0.0.0 Mobile Safari/537.36")
                     .addHeader("Cookie", buildCookieHeader(sessionId, route))
                     .build()
 
@@ -586,9 +759,6 @@ class EschoolApiClient(private val authManager: AuthManager) {
                 val request = Request.Builder()
                     .url("$baseUrl/student/addFileResult?partId=$partId&for_prs_id=$prsId")
                     .post(multipartBody)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) Chrome/120.0.0.0 Mobile Safari/537.36")
-                    .header("Origin", "https://app.eschool.center")
-                    .header("Referer", "https://app.eschool.center/")
                     .addHeader("Cookie", buildCookieHeader(sessionId, route))
                     .build()
 
@@ -613,9 +783,6 @@ class EschoolApiClient(private val authManager: AuthManager) {
                 val request = Request.Builder()
                     .url("$baseUrl/student/delFileResult?partId=$partId&fileId=$fileId&for_prs_id=$prsId")
                     .delete()
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) Chrome/120.0.0.0 Mobile Safari/537.36")
-                    .header("Origin", "https://app.eschool.center")
-                    .header("Referer", "https://app.eschool.center/")
                     .addHeader("Cookie", buildCookieHeader(sessionId, route))
                     .build()
 

@@ -109,60 +109,11 @@ fun AuthScreen(
     }
 
     if (uiState is AuthUiState.RequireCaptcha) {
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissCaptcha() },
-            title = { Text("Подтвердите, что вы не робот") },
-            text = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(280.dp)
-                ) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { context ->
-                            WebView(context).apply {
-                                @SuppressLint("SetJavaScriptEnabled")
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                webViewClient = WebViewClient()
-                                addJavascriptInterface(CaptchaJsBridge { token ->
-                                    post {
-                                        viewModel.login(username, password, token)
-                                    }
-                                }, "AndroidInterface")
-
-                                val html = """
-                                    <!DOCTYPE html>
-                                    <html>
-                                    <head>
-                                      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                                      <script src="https://www.google.com/recaptcha/api.js" async defer></script>
-                                      <script>
-                                        function onCaptchaSuccess(token) {
-                                          if (window.AndroidInterface) {
-                                            window.AndroidInterface.onTokenReceived(token);
-                                          }
-                                        }
-                                      </script>
-                                    </head>
-                                    <body style="display:flex;justify-content:center;align-items:center;min-height:90vh;margin:0;background:#1e1e1e;">
-                                      <div class="g-recaptcha" data-sitekey="6LfXOhYUAAAAAJ40iBnYX47lqtIkd2Wz-hAL9gNM" data-callback="onCaptchaSuccess"></div>
-                                    </body>
-                                    </html>
-                                """.trimIndent()
-                                loadDataWithBaseURL("https://app.eschool.center", html, "text/html", "UTF-8", null)
-                            }
-                        }
-                    )
-                }
+        EschoolCaptchaDialog(
+            onTokenReceived = { token ->
+                viewModel.login(username, password, token)
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { viewModel.dismissCaptcha() }) {
-                    Text("Отмена")
-                }
-            }
+            onDismiss = { viewModel.dismissCaptcha() }
         )
     }
 
@@ -286,4 +237,66 @@ fun AuthScreen(
             }
         }
     }
+}
+
+@Composable
+fun EschoolCaptchaDialog(
+    onTokenReceived: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Подтвердите, что вы не робот") },
+        text = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(280.dp)
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        WebView(context).apply {
+                            @SuppressLint("SetJavaScriptEnabled")
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            webViewClient = WebViewClient()
+                            addJavascriptInterface(CaptchaJsBridge { token ->
+                                post {
+                                    onTokenReceived(token)
+                                }
+                            }, "AndroidInterface")
+
+                            val html = """
+                                <!DOCTYPE html>
+                                <html>
+                                <head>
+                                  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                                  <script src="https://www.google.com/recaptcha/api.js" async defer></script>
+                                  <script>
+                                    function onCaptchaSuccess(token) {
+                                      if (window.AndroidInterface) {
+                                        window.AndroidInterface.onTokenReceived(token);
+                                      }
+                                    }
+                                  </script>
+                                </head>
+                                <body style="display:flex;justify-content:center;align-items:center;min-height:90vh;margin:0;background:#1e1e1e;">
+                                  <div class="g-recaptcha" data-sitekey="6LfXOhYUAAAAAJ40iBnYX47lqtIkd2Wz-hAL9gNM" data-callback="onCaptchaSuccess"></div>
+                                </body>
+                                </html>
+                            """.trimIndent()
+                            loadDataWithBaseURL("https://app.eschool.center", html, "text/html", "UTF-8", null)
+                        }
+                    }
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Отмена")
+            }
+        }
+    )
 }

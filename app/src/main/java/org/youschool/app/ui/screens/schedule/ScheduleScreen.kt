@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -39,7 +40,9 @@ import org.youschool.app.YouSchoolApp
 import org.youschool.app.domain.model.Grade
 import org.youschool.app.domain.model.HomeworkAttachment
 import org.youschool.app.domain.model.Lesson
+import org.youschool.app.domain.model.LessonWorkPart
 import org.youschool.app.domain.repository.SchoolRepository
+import org.youschool.app.domain.util.LessonWorkPartMatcher
 import org.youschool.app.ui.components.AttachmentChips
 import org.youschool.app.ui.components.ExpandableHomeworkText
 import org.youschool.app.ui.components.FileOpener
@@ -540,6 +543,7 @@ fun EmptyLessonCard(numInDay: Int) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LessonCard(
     lesson: Lesson,
@@ -551,12 +555,32 @@ fun LessonCard(
     onSubmissionClick: (() -> Unit)? = null
 ) {
     var selectedGradeForDetails by remember { mutableStateOf<Grade?>(null) }
+    var selectedWorkPartForDetails by remember { mutableStateOf<LessonWorkPart?>(null) }
 
     if (selectedGradeForDetails != null) {
         GradeDetailsDialog(
             grade = selectedGradeForDetails!!,
             onDismiss = { selectedGradeForDetails = null }
         )
+    }
+
+    if (selectedWorkPartForDetails != null) {
+        PlannedWorkDetailsDialog(
+            workPart = selectedWorkPartForDetails!!,
+            subjectName = lesson.subjectName,
+            teacherName = lesson.teacherName,
+            onDismiss = { selectedWorkPartForDetails = null }
+        )
+    }
+
+    val themeSettings by YouSchoolApp.instance.themeManager.themeSettings.collectAsState()
+    val hasHomeworkBlock = lesson.homeworkText.isNotBlank() || lesson.homeworkFiles.isNotEmpty()
+    val pendingWorkParts = remember(lesson.workParts, lesson.grades, themeSettings.showPlannedLessonWorks) {
+        if (!themeSettings.showPlannedLessonWorks) {
+            emptyList()
+        } else {
+            LessonWorkPartMatcher.resolvePendingParts(lesson.workParts, lesson.grades)
+        }
     }
 
     Card(
@@ -698,7 +722,23 @@ fun LessonCard(
                 }
             }
 
-            if (lesson.homeworkText.isNotBlank() || lesson.homeworkFiles.isNotEmpty()) {
+            if (pendingWorkParts.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    pendingWorkParts.forEach { part ->
+                        PlannedWorkChip(
+                            workPart = part,
+                            onClick = { selectedWorkPartForDetails = part }
+                        )
+                    }
+                }
+            }
+
+            if (hasHomeworkBlock) {
                 Spacer(modifier = Modifier.height(12.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Spacer(modifier = Modifier.height(8.dp))
@@ -1010,4 +1050,203 @@ private fun formatScheduleGradeDate(rawDate: String): String {
     } catch (e: Exception) {
         rawDate.substringBefore("T")
     }
+}
+
+@Composable
+private fun resolvePlannedWorkBadgeColors(
+    weight: Double,
+    themeSettings: ThemeSettings
+): Pair<Color, Color> {
+    return if (themeSettings.plannedWorkColorStyle == PlannedWorkColorStyle.WEIGHT_GRADIENT) {
+        remember(weight, themeSettings.weightGradientSettings) {
+            GradeColorCalculator.calculateWeightBadgeColor(weight, themeSettings)
+        }
+    } else if (weight > 1.0) {
+        MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+}
+
+@Composable
+fun PlannedWorkChip(
+    workPart: LessonWorkPart,
+    themeSettings: ThemeSettings? = null,
+    onClick: (() -> Unit)? = null
+) {
+    val activeSettings = themeSettings ?: YouSchoolApp.instance.themeManager.themeSettings.collectAsState().value
+    val haptic = rememberHaptic()
+    val weightStr = remember(workPart.weight) { formatGradeWeight(workPart.weight) }
+    val (badgeBg, badgeText) = resolvePlannedWorkBadgeColors(workPart.weight, activeSettings)
+
+    val chipModifier = if (onClick != null) {
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable {
+                haptic.click()
+                onClick()
+            }
+    } else {
+        Modifier
+    }
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = chipModifier
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 8.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = workPart.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 180.dp)
+            )
+            Surface(
+                shape = RoundedCornerShape(5.dp),
+                color = badgeBg
+            ) {
+                Text(
+                    text = weightStr,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = badgeText,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlannedWorkDetailsDialog(
+    workPart: LessonWorkPart,
+    subjectName: String,
+    teacherName: String,
+    onDismiss: () -> Unit
+) {
+    val themeSettings by YouSchoolApp.instance.themeManager.themeSettings.collectAsState()
+    val weightStr = remember(workPart.weight) { formatGradeWeight(workPart.weight) }
+    val (badgeBg, badgeText) = resolvePlannedWorkBadgeColors(workPart.weight, themeSettings)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = badgeBg,
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = weightStr,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = badgeText
+                        )
+                    }
+                }
+                Column {
+                    Text(
+                        text = workPart.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = subjectName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Статус",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    Text(
+                        text = "Оценка ещё не выставлена",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Коэффициент",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                    Surface(
+                        shape = MaterialTheme.shapes.extraSmall,
+                        color = badgeBg
+                    ) {
+                        Text(
+                            text = weightStr,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeText,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                if (teacherName.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Учитель",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        Text(
+                            text = teacherName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Понятно")
+            }
+        }
+    )
 }

@@ -34,6 +34,7 @@ import org.youschool.app.domain.model.AcademicPeriod
 import org.youschool.app.domain.model.Grade
 import org.youschool.app.domain.model.SubjectAverage
 import org.youschool.app.domain.model.SubjectSimulation
+import org.youschool.app.domain.util.GradeEvaluation
 import org.youschool.app.domain.repository.SchoolRepository
 import org.youschool.app.ui.screens.schedule.GradeBadge
 import org.youschool.app.ui.theme.LocalBottomBarPadding
@@ -965,7 +966,7 @@ fun SubjectGradeCard(
 ) {
     val hasSimulation = simulation?.isActive == true
     val evaluableGrades = remember(grades) {
-        grades.filter { it.numericValue > 0.0 }
+        grades.filter { GradeEvaluation.isEvaluableForAverage(it.value, it.numericValue, it.weight) }
     }
     val activeRealGrades = if (hasSimulation) {
         evaluableGrades.filter { it.id !in (simulation?.excludedGradeKeys ?: emptySet()) }
@@ -974,7 +975,9 @@ fun SubjectGradeCard(
     }
     val simulatedGrades = simulation?.simulatedGrades ?: emptyList()
 
-    val totalRealScore = activeRealGrades.sumOf { it.numericValue * it.weight }
+    val totalRealScore = activeRealGrades.sumOf {
+        GradeEvaluation.effectiveNumericValue(it.value, it.numericValue) * it.weight
+    }
     val totalRealWeight = activeRealGrades.sumOf { it.weight }
 
     val totalSimScore = simulatedGrades.sumOf { it.numericValue * it.weight }
@@ -1128,7 +1131,7 @@ fun SubjectGradeCard(
             }
 
             // Recent marks when collapsed
-            if (!isExpanded && (grades.isNotEmpty() || simulatedGrades.isNotEmpty())) {
+            if (!isExpanded && (activeRealGrades.isNotEmpty() || simulatedGrades.isNotEmpty())) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1208,7 +1211,7 @@ fun SubjectGradeCard(
                     // Simulated grades in expanded view
                     if (simulatedGrades.isNotEmpty()) {
                         simulatedGrades.forEach { sim ->
-                            val simWStr = if (sim.weight % 1.0 == 0.0) sim.weight.toInt().toString() else "${sim.weight}"
+                            val simWStr = formatGradeWeight(sim.weight)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

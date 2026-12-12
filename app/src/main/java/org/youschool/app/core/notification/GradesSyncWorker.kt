@@ -14,10 +14,11 @@ class GradesSyncWorker(appContext: Context, workerParams: WorkerParameters) : Co
         val settings = app.themeManager.themeSettings.value
         val userId = app.authManager.getUserId()
         if (!app.authManager.hasCredentials() || !settings.areNotificationsEnabled) return Result.success()
+        if (app.authManager.getAuthPauseState() != null) return Result.success()
         return try {
             var failed = false
             if (settings.gradeNotificationsEnabled) failed = app.repository.syncGrades().isFailure
-            if (settings.homeworkNotificationsEnabled) {
+            if (settings.homeworkNotificationsEnabled && app.authManager.getAuthPauseState() == null) {
                 val now = ZonedDateTime.now()
                 val prefs = applicationContext.getSharedPreferences("youschool_notification_state", Context.MODE_PRIVATE)
                 val key = "homework_date_$userId"
@@ -40,6 +41,16 @@ class GradesSyncWorker(appContext: Context, workerParams: WorkerParameters) : Co
                     }
                 }
             }
+
+            val pauseState = app.authManager.getAuthPauseState()
+            if (pauseState != null) {
+                if (app.authManager.consumePauseNotificationPending()) {
+                    NotificationHelper.showAuthPausedNotification(applicationContext, pauseState)
+                }
+                // Stop retries immediately so we never prolong a temporary lock or trigger captcha bans.
+                return Result.success()
+            }
+
             if (failed) Result.retry() else Result.success()
         } catch (e: CancellationException) {
             throw e

@@ -1,6 +1,8 @@
 package org.youschool.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.youschool.app.core.auth.AuthManager
@@ -400,5 +402,31 @@ class CalculationUnitTest {
         }
         // Should have crossed back into tab 2, tab 1, and tab 0 sequentially
         assertEquals(listOf(2, 1, 0), returnTriggeredIndices)
+    }
+
+    @Test
+    fun testGradeEvaluationExcludesNonNumericAndZeroWeightButIncludesNumericZero() {
+        val nonNumeric = listOf("!", "зч", "ЗЧ", "Зач", "зач.", "нз", "н/з", "Н", "Б", "П", "ОСВ", "н/а")
+        for (mark in nonNumeric) {
+            assertNull("Expected null for '$mark'", org.youschool.app.domain.util.GradeEvaluation.parseNumericValue(mark))
+            assertFalse(
+                "Non-numeric '$mark' must not count even with positive weight or stale numericValue",
+                org.youschool.app.domain.util.GradeEvaluation.isEvaluableForAverage(mark, 5.0, 1.5)
+            )
+            assertNull(org.youschool.app.ui.screens.grades.parseCustomMark(mark))
+        }
+
+        // Zero weight must not count
+        assertFalse(org.youschool.app.domain.util.GradeEvaluation.isEvaluableForAverage("5", 5.0, 0.0))
+
+        // Numeric zero MUST count
+        assertEquals(0.0, org.youschool.app.domain.util.GradeEvaluation.parseNumericValue("0")!!, 0.001)
+        assertTrue(org.youschool.app.domain.util.GradeEvaluation.isEvaluableForAverage("0", 0.0, 1.0))
+        assertEquals(0.0 to "0", org.youschool.app.ui.screens.grades.parseCustomMark("0"))
+
+        // Decimal with comma and +/- modifiers
+        assertEquals(4.5, org.youschool.app.domain.util.GradeEvaluation.parseNumericValue("4,5")!!, 0.001)
+        assertEquals(4.8, org.youschool.app.domain.util.GradeEvaluation.parseNumericValue("5-")!!, 0.001)
+        assertEquals(4.3, org.youschool.app.domain.util.GradeEvaluation.parseNumericValue("4+")!!, 0.001)
     }
 }

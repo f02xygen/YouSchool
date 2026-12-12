@@ -55,6 +55,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
+import org.youschool.app.YouSchoolApp
+import org.youschool.app.core.auth.AuthPauseState
+import org.youschool.app.core.auth.EschoolClientProfile
 import org.youschool.app.core.update.AppRelease
 import org.youschool.app.core.update.AppUpdateChecker
 import org.youschool.app.ui.components.WhatsNewDialog
@@ -62,7 +65,9 @@ import org.youschool.app.ui.navigation.Screen
 import org.youschool.app.ui.components.BottomBarItemsEditor
 import org.youschool.app.ui.navigation.BottomBarConfig
 import org.youschool.app.domain.repository.SchoolRepository
+import org.youschool.app.domain.model.LessonWorkPart
 import org.youschool.app.ui.screens.schedule.GradeBadge
+import org.youschool.app.ui.screens.schedule.PlannedWorkChip
 import org.youschool.app.ui.theme.*
 import org.youschool.app.ui.util.rememberHaptic
 
@@ -71,6 +76,7 @@ private enum class ProfileSettingsSection(val title: String, val icon: ImageVect
     NAVIGATION("Навигация и отклик", Icons.Rounded.Tune),
     NOTIFICATIONS("Уведомления", Icons.Rounded.NotificationsActive),
     GRADES("Оценки", Icons.Rounded.Grade),
+    CONNECTION("Подключение к eSchool", Icons.Rounded.PhonelinkSetup),
     ABOUT("О приложении", Icons.Rounded.Info)
 }
 
@@ -85,6 +91,11 @@ fun ProfileScreen(
 ) {
     val profile = repository.getUserProfile()
     val themeSettings by themeManager.themeSettings.collectAsState()
+    val authManager = remember { YouSchoolApp.instance.authManager }
+    val clientProfile by authManager.clientProfile.collectAsState()
+    val wasAutoFallback by authManager.wasAutoFallbackToWeb.collectAsState()
+    val authPauseState by authManager.authPauseState.collectAsState()
+    val deviceIdPreview by authManager.deviceIdPreview.collectAsState()
     var selectedSection by rememberSaveable { mutableStateOf<ProfileSettingsSection?>(null) }
     val pageState = rememberSaveableStateHolder()
     BackHandler(enabled = selectedSection != null) { selectedSection = null }
@@ -294,6 +305,7 @@ fun ProfileScreen(
                                 "Напоминания о ДЗ".takeIf { themeSettings.homeworkNotificationsEnabled }
                             ).joinToString(", ").ifEmpty { "Все типы выключены" }
                         ProfileSettingsSection.GRADES -> "Цвета, оформление и вес оценок"
+                        ProfileSettingsSection.CONNECTION -> "${clientProfile.title} · ID $deviceIdPreview"
                         ProfileSettingsSection.ABOUT -> "Версия $currentAppVersion, обновления"
                     }
                     ListItem(
@@ -952,85 +964,18 @@ fun ProfileScreen(
                             )
                         }
                         GradeColorMode.BY_WEIGHT_GRADIENT -> {
-                            Text(
-                                text = "Цвета градиента веса (от мин 0.2 к макс 3.0):",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Start Color Button
-                                OutlinedButton(
-                                    onClick = {
-                                        haptic.tick()
-                                        colorPickerTarget = "start"
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(themeSettings.weightGradientSettings.startColor)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Мин (0.2)")
+                            WeightGradientEditor(
+                                startColor = themeSettings.weightGradientSettings.startColor,
+                                endColor = themeSettings.weightGradientSettings.endColor,
+                                onSelectStart = {
+                                    haptic.tick()
+                                    colorPickerTarget = "start"
+                                },
+                                onSelectEnd = {
+                                    haptic.tick()
+                                    colorPickerTarget = "end"
                                 }
-
-                                Spacer(modifier = Modifier.width(10.dp))
-
-                                // End Color Button
-                                OutlinedButton(
-                                    onClick = {
-                                        haptic.tick()
-                                        colorPickerTarget = "end"
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(themeSettings.weightGradientSettings.endColor)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Макс (3.0)")
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            // Visual Gradient Bar
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(20.dp)
-                                    .clip(MaterialTheme.shapes.small)
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                themeSettings.weightGradientSettings.startColor,
-                                                themeSettings.weightGradientSettings.endColor
-                                            )
-                                        )
-                                    )
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("0.2", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                                Text("0.5", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                                Text("1.0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                                Text("2.0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                                Text("3.0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                            }
                         }
                     }
                 }
@@ -1148,6 +1093,327 @@ fun ProfileScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            // 6. Запланированные работы в расписании
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Assignment, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(text = "Запланированные работы", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Показывать в расписании",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Отображать виды работ и коэффициенты до выставления оценки",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = themeSettings.showPlannedLessonWorks,
+                            onCheckedChange = { show ->
+                                haptic.click()
+                                themeManager.setShowPlannedLessonWorks(show)
+                            }
+                        )
+                    }
+
+                    if (themeSettings.showPlannedLessonWorks) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "Превью в расписании:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    PlannedWorkChip(
+                                        workPart = LessonWorkPart(1L, "RK", "Тест", 0.5),
+                                        themeSettings = themeSettings
+                                    )
+                                    PlannedWorkChip(
+                                        workPart = LessonWorkPart(2L, "RK", "Опрос", 1.0),
+                                        themeSettings = themeSettings
+                                    )
+                                    PlannedWorkChip(
+                                        workPart = LessonWorkPart(3L, "KR", "Зачёт", 1.75),
+                                        themeSettings = themeSettings
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Text(
+                            text = "Стиль коэффициента",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PlannedWorkColorStyle.values().forEach { style ->
+                                val isSelected = themeSettings.plannedWorkColorStyle == style
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        haptic.tick()
+                                        themeManager.setPlannedWorkColorStyle(style)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = style.title,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    leadingIcon = if (isSelected) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                    } else null,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        if (themeSettings.plannedWorkColorStyle == PlannedWorkColorStyle.WEIGHT_GRADIENT &&
+                            themeSettings.gradeColorMode != GradeColorMode.BY_WEIGHT_GRADIENT
+                        ) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            WeightGradientEditor(
+                                startColor = themeSettings.weightGradientSettings.startColor,
+                                endColor = themeSettings.weightGradientSettings.endColor,
+                                onSelectStart = {
+                                    haptic.tick()
+                                    colorPickerTarget = "start"
+                                },
+                                onSelectEnd = {
+                                    haptic.tick()
+                                    colorPickerTarget = "end"
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            }
+
+            if (selectedSection == ProfileSettingsSection.CONNECTION) {
+                var isReconnectingSession by remember { mutableStateOf(false) }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.PhonelinkSetup, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(text = "Профиль клиента", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Определяет, как YouSchool представляется серверу eSchool при входе и запросах.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            EschoolClientProfile.entries.forEach { item ->
+                                val isSelected = clientProfile == item
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.medium)
+                                        .clickable {
+                                            haptic.tick()
+                                            authManager.setClientProfile(item, isAutoFallback = false)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = isSelected,
+                                            onClick = {
+                                                haptic.tick()
+                                                authManager.setClientProfile(item, isAutoFallback = false)
+                                            }
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = item.subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.outline
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (wasAutoFallback) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Сработал авто-откат на веб-клиент из-за ответа сервера о параметрах устройства (код 5).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        FilledTonalButton(
+                            onClick = {
+                                if (isReconnectingSession) return@FilledTonalButton
+                                haptic.click()
+                                isReconnectingSession = true
+                                coroutineScope.launch {
+                                    val res = repository.resumeSession()
+                                    isReconnectingSession = false
+                                    if (res.isSuccess) {
+                                        Toast.makeText(context, "Сессия переподключена (${clientProfile.cliType})", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            res.exceptionOrNull()?.message ?: "Не удалось переподключить сессию",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            if (isReconnectingSession) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Переподключение...")
+                            } else {
+                                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Переподключить сессию")
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(text = "Идентификатор и сессия", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        val statusText = when (authPauseState) {
+                            null -> "Активна"
+                            AuthPauseState.CaptchaRequired -> "Пауза: требуется капча"
+                            AuthPauseState.TemporarilyLocked -> "Пауза: временное ограничение eSchool"
+                            is AuthPauseState.CredentialsInvalid -> "Пауза: ошибка учётных данных"
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Статус", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                            Text(statusText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("ID устройства", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                            Text(deviceIdPreview, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        OutlinedButton(
+                            onClick = {
+                                haptic.click()
+                                authManager.regenerateDeviceIdentity()
+                                Toast.makeText(context, "Новый ID устройства сгенерирован", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Сбросить ID устройства")
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
             if (selectedSection == ProfileSettingsSection.ABOUT) {
@@ -1425,4 +1691,80 @@ fun ColorPickerDialog(
             }
         }
     )
+}
+
+@Composable
+private fun WeightGradientEditor(
+    startColor: Color,
+    endColor: Color,
+    onSelectStart: () -> Unit,
+    onSelectEnd: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "Цвета градиента веса (от мин 0.2 к макс 3.0):",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.outline
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onSelectStart,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(startColor)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Мин (0.2)")
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            OutlinedButton(
+                onClick = onSelectEnd,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(endColor)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Макс (3.0)")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(20.dp)
+                .clip(MaterialTheme.shapes.small)
+                .background(
+                    Brush.horizontalGradient(listOf(startColor, endColor))
+                )
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("0.2", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            Text("0.5", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            Text("1.0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            Text("2.0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            Text("3.0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+        }
+    }
 }

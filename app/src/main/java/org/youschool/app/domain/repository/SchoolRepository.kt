@@ -52,6 +52,7 @@ interface SchoolRepository {
     suspend fun deleteHomeworkResult(partId: Long, fileId: Long): Result<Unit>
     
     suspend fun login(login: String, rawPassword: String, captchaToken: String? = null): Result<UserProfile>
+    suspend fun resumeSession(captchaToken: String? = null): Result<Unit>
     fun isUserLoggedIn(): Boolean
     fun getUserProfile(): UserProfile?
     fun logout()

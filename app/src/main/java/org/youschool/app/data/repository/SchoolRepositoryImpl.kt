@@ -34,6 +34,7 @@ import org.youschool.app.core.network.dto.FileDto
 import org.youschool.app.core.network.dto.PeriodItemDto
 import org.youschool.app.domain.model.*
 import org.youschool.app.domain.repository.SchoolRepository
+import org.youschool.app.domain.util.GradeEvaluation
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
@@ -272,11 +273,13 @@ class SchoolRepositoryImpl(
 
         return allSubjects.map { subject ->
             val grades = grouped[subject] ?: emptyList()
-            val evaluableGrades = grades.filter { it.markNum > 0 }
+            val evaluableGrades = grades.filter {
+                GradeEvaluation.isEvaluableForAverage(it.markVal, it.markNum, it.weight)
+            }
             var totalWeightedScore = 0.0
             var totalWeight = 0.0
             for (g in evaluableGrades) {
-                totalWeightedScore += g.markNum * g.weight
+                totalWeightedScore += GradeEvaluation.effectiveNumericValue(g.markVal, g.markNum) * g.weight
                 totalWeight += g.weight
             }
             val avg = if (totalWeight > 0) totalWeightedScore / totalWeight else 0.0
@@ -366,6 +369,8 @@ class SchoolRepositoryImpl(
                             bellRaw = dto.bell
                         )
 
+                        val workParts = org.youschool.app.domain.util.LessonWorkPartMatcher.extractWorkParts(dto.part)
+
                         LessonEntity(
                             id = dto.id,
                             dateMillis = dto.date ?: startOfDay,
@@ -380,7 +385,8 @@ class SchoolRepositoryImpl(
                             gradeValue = null,
                             gradeWeight = null,
                             homeworkPartId = homeworkPartId,
-                            startTime = startTime
+                            startTime = startTime,
+                            workPartsJson = json.encodeToString(workParts)
                         )
                     }
 
@@ -486,7 +492,7 @@ class SchoolRepositoryImpl(
                 if (gradesResult.isSuccess) {
                     val gradesDto = gradesResult.getOrNull()?.result ?: emptyList()
                     val entities = gradesDto.filter { !it.markVal.isNullOrBlank() }.map { dto ->
-                        val actualMark = dto.markVal?.toDoubleOrNull() ?: 0.0
+                        val actualMark = GradeEvaluation.parseNumericValue(dto.markVal) ?: 0.0
                         val subjectName = unitNames[dto.unitId] ?: "Предмет"
 
                         GradeEntity(
@@ -860,12 +866,23 @@ class SchoolRepositoryImpl(
 
             authManager.saveCredentials(login, rawPassword)
             authManager.saveUserInfo(userId, prsId, fullName, school)
+            NotificationHelper.cancelAuthPausedNotification(context)
 
             org.youschool.app.core.notification.GradesNotificationScheduler.schedule(context)
             val profile = UserProfile(userId, prsId, fullName, school, role)
             Result.success(profile)
         } else {
             Result.failure(result.exceptionOrNull() ?: Exception("Ошибка авторизации"))
+        }
+    }
+
+    override suspend fun resumeSession(captchaToken: String?): Result<Unit> {
+        val result = apiClient.reloginWithSavedCredentials(captchaToken)
+        return if (result.isSuccess) {
+            NotificationHelper.cancelAuthPausedNotification(context)
+            Result.success(Unit)
+        } else {
+            Result.failure(result.exceptionOrNull() ?: Exception("Не удалось восстановить сессию"))
         }
     }
 
@@ -974,6 +991,12 @@ class SchoolRepositoryImpl(
             emptyList()
         }
 
+        val workParts: List<LessonWorkPart> = try {
+            json.decodeFromString<List<LessonWorkPart>>(workPartsJson)
+        } catch (e: Exception) {
+            emptyList()
+        }
+
         return Lesson(
             id = id,
             dateMillis = dateMillis,
@@ -994,7 +1017,8 @@ class SchoolRepositoryImpl(
                     dateMillis = dateMillis,
                     numInDay = numInDay
                 )
-            } else null
+            } else null,
+            workParts = workParts
         )
     }
 

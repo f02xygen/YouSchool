@@ -25,25 +25,16 @@ import org.youschool.app.domain.model.Grade
 import org.youschool.app.domain.model.SimulatedGrade
 import org.youschool.app.domain.model.SubjectAverage
 import org.youschool.app.domain.model.SubjectSimulation
+import org.youschool.app.domain.util.GradeEvaluation
 import org.youschool.app.ui.screens.schedule.GradeBadge
 import org.youschool.app.ui.util.rememberHaptic
 import java.util.Locale
 
-fun parseCustomMark(input: String): Pair<Double, String> {
+fun parseCustomMark(input: String): Pair<Double, String>? {
     val trimmed = input.trim()
-    return when (trimmed.lowercase()) {
-        "5-", "5 -" -> 4.8 to "5-"
-        "4+", "4 +" -> 4.3 to "4+"
-        "4-", "4 -" -> 3.8 to "4-"
-        "3+", "3 +" -> 3.3 to "3+"
-        "3-", "3 -" -> 2.8 to "3-"
-        "2+", "2 +" -> 2.3 to "2+"
-        "0" -> 0.0 to "0"
-        else -> {
-            val num = trimmed.replace(',', '.').toDoubleOrNull() ?: 5.0
-            num to if (trimmed.isNotBlank()) trimmed else num.toString()
-        }
-    }
+    if (trimmed.isEmpty()) return null
+    val numeric = GradeEvaluation.parseNumericValue(trimmed) ?: return null
+    return numeric to trimmed
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,9 +67,9 @@ fun GradeCalculatorBottomSheet(
         onSimulationChange(SubjectSimulation(newSim, newExcluded))
     }
 
-    // Active real grades (only evaluable numeric grades with numericValue > 0 count towards academic average)
+    // Active real grades (only evaluable numeric grades with positive weight count towards academic average)
     val evaluableGrades = remember(grades) {
-        grades.filter { it.numericValue > 0.0 }
+        grades.filter { GradeEvaluation.isEvaluableForAverage(it.value, it.numericValue, it.weight) }
     }
     val activeRealGrades = remember(evaluableGrades, excludedGradeKeys) {
         evaluableGrades.filter { it.id !in excludedGradeKeys }
@@ -88,7 +79,9 @@ fun GradeCalculatorBottomSheet(
     val baselineScore = subject.averageScore
 
     // Projected calculation
-    val totalRealScore = activeRealGrades.sumOf { it.numericValue * it.weight }
+    val totalRealScore = activeRealGrades.sumOf {
+        GradeEvaluation.effectiveNumericValue(it.value, it.numericValue) * it.weight
+    }
     val totalRealWeight = activeRealGrades.sumOf { it.weight }
 
     val totalSimScore = simulatedGrades.sumOf { it.numericValue * it.weight }
@@ -351,11 +344,18 @@ fun GradeCalculatorBottomSheet(
                                 label = { Text("Своя оценка (число, 5-, 4+, 0)") },
                                 placeholder = { Text("например 4.8 или 5-") },
                                 supportingText = {
-                                    Text(
-                                        text = "Будет учтено в расчете как: ${String.format(Locale.US, "%.2f", parsedPair.first)} балла",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Medium
-                                    )
+                                    if (parsedPair != null) {
+                                        Text(
+                                            text = "Будет учтено в расчете как: ${String.format(Locale.US, "%.2f", parsedPair.first)} балла",
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    } else if (customMarkText.isNotBlank()) {
+                                        Text(
+                                            text = "Введите числовую оценку (например 4.5, 5- или 0)",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
@@ -447,9 +447,13 @@ fun GradeCalculatorBottomSheet(
                         }
 
                         // Add Button
-                        val finalMarkNumeric = if (isCustomMark) parseCustomMark(customMarkText).first else selectedMark.toDouble()
-                        val finalMarkDisplay = if (isCustomMark) parseCustomMark(customMarkText).second else "$selectedMark"
-                        val finalWeight = if (isCustomWeight) (customWeightText.replace(',', '.').toDoubleOrNull() ?: selectedWeight) else selectedWeight
+                        val parsedCustomMark = if (isCustomMark) parseCustomMark(customMarkText) else null
+                        val parsedCustomWeight = if (isCustomWeight) customWeightText.replace(',', '.').toDoubleOrNull() else null
+                        val isMarkInputValid = !isCustomMark || parsedCustomMark != null
+                        val isWeightInputValid = !isCustomWeight || (parsedCustomWeight != null && parsedCustomWeight.isFinite() && parsedCustomWeight > 0.0)
+                        val finalMarkNumeric = parsedCustomMark?.first ?: selectedMark.toDouble()
+                        val finalMarkDisplay = parsedCustomMark?.second ?: if (isCustomMark) customMarkText.trim().ifEmpty { "?" } else "$selectedMark"
+                        val finalWeight = parsedCustomWeight?.takeIf { it > 0.0 } ?: selectedWeight
 
                         Button(
                             onClick = {
@@ -461,6 +465,7 @@ fun GradeCalculatorBottomSheet(
                                 )
                                 updateState(updated, excludedGradeKeys)
                             },
+                            enabled = isMarkInputValid && isWeightInputValid,
                             modifier = Modifier.fillMaxWidth(),
                             shape = MaterialTheme.shapes.medium
                         ) {

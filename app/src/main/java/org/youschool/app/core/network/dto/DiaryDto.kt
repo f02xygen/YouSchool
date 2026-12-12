@@ -1,6 +1,7 @@
 package org.youschool.app.core.network.dto
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 @Serializable
 data class DiaryResponse(
@@ -48,6 +49,9 @@ data class PartDto(
     val id: Long? = null,
     val cat: String? = null,
     val name: String? = null,
+    val mrkWt: JsonElement? = null,
+    val color: String? = null,
+    val markSysID: Int? = null,
     val ready: Int? = null,
     val isVerified: Int? = null,
     val attachFile: Boolean? = false,
