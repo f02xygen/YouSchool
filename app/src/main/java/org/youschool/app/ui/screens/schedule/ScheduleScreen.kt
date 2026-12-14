@@ -1,6 +1,8 @@
 package org.youschool.app.ui.screens.schedule
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -40,6 +42,7 @@ import org.youschool.app.YouSchoolApp
 import org.youschool.app.domain.model.Grade
 import org.youschool.app.domain.model.HomeworkAttachment
 import org.youschool.app.domain.model.Lesson
+import org.youschool.app.domain.model.LessonLink
 import org.youschool.app.domain.model.LessonWorkPart
 import org.youschool.app.domain.repository.SchoolRepository
 import org.youschool.app.domain.util.LessonWorkPartMatcher
@@ -704,21 +707,65 @@ fun LessonCard(
                 )
             }
 
-            if (lesson.teacherName.isNotBlank()) {
+            if (lesson.teacherName.isNotBlank() || !lesson.classroom.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Rounded.Person,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.outline
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = lesson.teacherName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (lesson.teacherName.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Person,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.outline
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = lesson.teacherName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+
+                    if (!lesson.classroom.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MeetingRoom,
+                                    contentDescription = "Кабинет",
+                                    modifier = Modifier.size(12.dp),
+                                    tint = MaterialTheme.colorScheme.outline
+                                )
+                                Text(
+                                    text = lesson.classroom,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -734,6 +781,60 @@ fun LessonCard(
                             workPart = part,
                             onClick = { selectedWorkPartForDetails = part }
                         )
+                    }
+                }
+            }
+
+            if (lesson.classworkFiles.isNotEmpty() || lesson.lessonLinks.isNotEmpty()) {
+                val localContext = LocalContext.current
+                val linkHaptic = rememberHaptic()
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = "Материалы урока",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.outline
+                )
+
+                if (lesson.classworkFiles.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    AttachmentChips(
+                        files = lesson.classworkFiles,
+                        downloadingFileId = downloadingFileId,
+                        isExpanded = false,
+                        onFileClick = onAttachmentClick
+                    )
+                }
+
+                if (lesson.lessonLinks.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        lesson.lessonLinks.forEach { link ->
+                            LessonLinkChip(
+                                link = link,
+                                onClick = {
+                                    linkHaptic.click()
+                                    try {
+                                        localContext.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(link.url))
+                                        )
+                                    } catch (_: Exception) {
+                                        Toast.makeText(
+                                            localContext,
+                                            "Не удалось открыть ссылку",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1121,6 +1222,54 @@ fun PlannedWorkChip(
                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun LessonLinkChip(
+    link: LessonLink,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (link.isMeeting) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (link.isMeeting) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            }
+        ),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = if (link.isMeeting) Icons.Rounded.Videocam else Icons.Rounded.Link,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = if (link.isMeeting) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = link.title,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = if (link.isMeeting) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 200.dp)
+            )
         }
     }
 }

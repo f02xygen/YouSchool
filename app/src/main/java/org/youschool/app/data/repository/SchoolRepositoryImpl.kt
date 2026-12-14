@@ -253,8 +253,8 @@ class SchoolRepositoryImpl(
         val unitsFlow = database.periodUnitDao().getUnitsForPeriod(periodId)
 
         return combine(gradesFlow, unitsFlow) { entities, units ->
-            val finalMarksBySubject = units.associate { it.unitName to it.totalMark }
-            computeAveragesFromEntities(entities, finalMarksBySubject)
+            val unitsBySubject = units.associateBy { it.unitName }
+            computeAveragesFromEntities(entities, unitsBySubject)
         }
     }
 
@@ -266,10 +266,10 @@ class SchoolRepositoryImpl(
 
     private fun computeAveragesFromEntities(
         entities: List<GradeEntity>,
-        finalMarksBySubject: Map<String, String?>
+        unitsBySubject: Map<String, PeriodUnitEntity>
     ): List<SubjectAverage> {
         val grouped = entities.groupBy { it.subject }
-        val allSubjects = (grouped.keys + finalMarksBySubject.keys).distinct().filter { it.isNotBlank() }
+        val allSubjects = (grouped.keys + unitsBySubject.keys).distinct().filter { it.isNotBlank() }
 
         return allSubjects.map { subject ->
             val grades = grouped[subject] ?: emptyList()
@@ -283,13 +283,16 @@ class SchoolRepositoryImpl(
                 totalWeight += g.weight
             }
             val avg = if (totalWeight > 0) totalWeightedScore / totalWeight else 0.0
+            val unitMeta = unitsBySubject[subject]
 
             SubjectAverage(
                 subjectName = subject,
                 averageScore = avg,
                 gradesCount = evaluableGrades.size,
                 totalWeight = totalWeight,
-                finalMark = finalMarksBySubject[subject]?.takeIf { it.isNotBlank() }
+                finalMark = unitMeta?.totalMark?.takeIf { it.isNotBlank() },
+                rating = org.youschool.app.domain.util.LessonMaterialsExtractor.normalizeRating(unitMeta?.rating),
+                suggestedMark = unitMeta?.suggestedMark?.trim()?.takeIf { it.isNotEmpty() }
             )
         }.sortedBy { it.subjectName }
     }
@@ -370,6 +373,12 @@ class SchoolRepositoryImpl(
                         )
 
                         val workParts = org.youschool.app.domain.util.LessonWorkPartMatcher.extractWorkParts(dto.part)
+                        val classroom = org.youschool.app.domain.util.LessonMaterialsExtractor.extractClassroom(
+                            dto.classroomName,
+                            dto.classroomShortName
+                        )
+                        val classworkFiles = org.youschool.app.domain.util.LessonMaterialsExtractor.extractClassworkFiles(dto.part)
+                        val lessonLinks = org.youschool.app.domain.util.LessonMaterialsExtractor.extractLinks(dto.link, dto.meet)
 
                         LessonEntity(
                             id = dto.id,
@@ -386,7 +395,10 @@ class SchoolRepositoryImpl(
                             gradeWeight = null,
                             homeworkPartId = homeworkPartId,
                             startTime = startTime,
-                            workPartsJson = json.encodeToString(workParts)
+                            workPartsJson = json.encodeToString(workParts),
+                            classroom = classroom,
+                            classworkFilesJson = json.encodeToString(classworkFiles),
+                            lessonLinksJson = json.encodeToString(lessonLinks)
                         )
                     }
 
@@ -481,7 +493,9 @@ class SchoolRepositoryImpl(
                         unitId = uId,
                         unitName = uName,
                         totalMark = dto.totalMark?.trim()?.takeIf { it.isNotEmpty() },
-                        overMark = dto.overMark
+                        overMark = dto.overMark,
+                        rating = org.youschool.app.domain.util.LessonMaterialsExtractor.normalizeRating(dto.rating),
+                        suggestedMark = dto.sugTotalMark?.trim()?.takeIf { it.isNotEmpty() }
                     )
                 }
                 if (unitEntities.isNotEmpty()) {
@@ -963,8 +977,9 @@ class SchoolRepositoryImpl(
             val lessons = database.lessonDao().getAllLessonsWithHomework().firstOrNull() ?: emptyList()
             for (lesson in lessons) {
                 try {
-                    val dtos = json.decodeFromString<List<FileDto>>(lesson.homeworkFilesJson)
-                    val match = dtos.find { it.id == fileId }
+                    val hwDtos = json.decodeFromString<List<FileDto>>(lesson.homeworkFilesJson)
+                    val cwDtos = json.decodeFromString<List<FileDto>>(lesson.classworkFilesJson)
+                    val match = (hwDtos + cwDtos).find { it.id == fileId }
                     if (match?.variantId != null) {
                         actualVariantId = match.variantId
                         break
@@ -997,6 +1012,23 @@ class SchoolRepositoryImpl(
             emptyList()
         }
 
+        val classworkFiles: List<HomeworkAttachment> = try {
+            val dtos = json.decodeFromString<List<FileDto>>(classworkFilesJson)
+            dtos.mapNotNull { dto ->
+                if (dto.id != null && dto.fileName != null) {
+                    HomeworkAttachment(dto.id, dto.fileName, dto.variantId)
+                } else null
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+
+        val lessonLinks: List<LessonLink> = try {
+            json.decodeFromString<List<LessonLink>>(lessonLinksJson)
+        } catch (e: Exception) {
+            emptyList()
+        }
+
         return Lesson(
             id = id,
             dateMillis = dateMillis,
@@ -1018,7 +1050,10 @@ class SchoolRepositoryImpl(
                     numInDay = numInDay
                 )
             } else null,
-            workParts = workParts
+            workParts = workParts,
+            classroom = classroom,
+            classworkFiles = classworkFiles,
+            lessonLinks = lessonLinks
         )
     }
 

@@ -99,4 +99,4 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           files: app/build/outputs/apk/release/youschool_*.apk
-          body_path: RELEASE_NOTES.md
+          body_path: RELEASE_NOTES.txt

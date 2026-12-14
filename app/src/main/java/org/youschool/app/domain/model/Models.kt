@@ -11,6 +11,13 @@ data class LessonWorkPart(
     val colorHex: String? = null
 )
 
+@Serializable
+data class LessonLink(
+    val title: String,
+    val url: String,
+    val isMeeting: Boolean = false
+)
+
 data class Lesson(
     val id: Long,
     val dateMillis: Long,
@@ -27,7 +34,10 @@ data class Lesson(
     val grades: List<Grade> = emptyList(),
     val homeworkPartId: Long? = null,
     val startTime: String? = null,
-    val workParts: List<LessonWorkPart> = emptyList()
+    val workParts: List<LessonWorkPart> = emptyList(),
+    val classroom: String? = null,
+    val classworkFiles: List<HomeworkAttachment> = emptyList(),
+    val lessonLinks: List<LessonLink> = emptyList()
 )
 
 data class HomeworkAttachment(
@@ -64,7 +74,9 @@ data class SubjectAverage(
     val averageScore: Double,
     val gradesCount: Int,
     val totalWeight: Double = 0.0,
-    val finalMark: String? = null
+    val finalMark: String? = null,
+    val rating: String? = null,
+    val suggestedMark: String? = null
 )
 
 data class AcademicPeriod(

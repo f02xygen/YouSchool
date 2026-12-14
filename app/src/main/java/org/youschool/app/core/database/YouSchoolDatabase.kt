@@ -20,7 +20,7 @@ import org.youschool.app.core.database.entities.*
         PeriodEntity::class,
         PeriodUnitEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class YouSchoolDatabase : RoomDatabase() {
@@ -81,6 +81,16 @@ abstract class YouSchoolDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE lessons ADD COLUMN classroom TEXT")
+                db.execSQL("ALTER TABLE lessons ADD COLUMN classworkFilesJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE lessons ADD COLUMN lessonLinksJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE period_units ADD COLUMN rating TEXT")
+                db.execSQL("ALTER TABLE period_units ADD COLUMN suggestedMark TEXT")
+            }
+        }
+
         fun getInstance(context: Context): YouSchoolDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -88,7 +98,7 @@ abstract class YouSchoolDatabase : RoomDatabase() {
                     YouSchoolDatabase::class.java,
                     "youschool_database"
                 )
-                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                    .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

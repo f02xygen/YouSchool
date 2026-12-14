@@ -20,7 +20,10 @@ data class LessonEntity(
     val gradeWeight: Int?,
     val homeworkPartId: Long? = null,
     val startTime: String? = null,
-    val workPartsJson: String = "[]"
+    val workPartsJson: String = "[]",
+    val classroom: String? = null,
+    val classworkFilesJson: String = "[]",
+    val lessonLinksJson: String = "[]"
 )
 
 @Entity(tableName = "grades")
@@ -62,7 +65,9 @@ data class PeriodUnitEntity(
     val unitId: Long,
     val unitName: String,
     val totalMark: String? = null,
-    val overMark: Double? = null
+    val overMark: Double? = null,
+    val rating: String? = null,
+    val suggestedMark: String? = null
 )
 
 @Entity(tableName = "homework_status")

@@ -24,6 +24,10 @@ data class LessonDto(
     val unit: UnitDto? = null,
     val tp: TopicDto? = null,
     val teacher: TeacherDto? = null,
+    val classroomName: String? = null,
+    val classroomShortName: String? = null,
+    val link: JsonElement? = null,
+    val meet: JsonElement? = null,
     val part: List<PartDto> = emptyList()
 )
 

@@ -1026,7 +1026,9 @@ fun SubjectGradeCard(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (hasSimulation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        fontWeight = if (hasSimulation) FontWeight.SemiBold else FontWeight.Normal
+                        fontWeight = if (hasSimulation) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -1065,6 +1067,24 @@ fun SubjectGradeCard(
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                             }
+                        }
+                    } else if (!hasSimulation && !item.suggestedMark.isNullOrBlank()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.padding(start = 4.dp)
+                        ) {
+                            Text(
+                                text = "${item.suggestedMark}?",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
                         }
                     }
 
@@ -1130,31 +1150,75 @@ fun SubjectGradeCard(
                 }
             }
 
-            // Recent marks when collapsed
-            if (!isExpanded && (activeRealGrades.isNotEmpty() || simulatedGrades.isNotEmpty())) {
+            // Recent marks and rating pill when collapsed
+            val showCollapsedRating = !hasSimulation && !item.rating.isNullOrBlank()
+            val hasCollapsedMarks = activeRealGrades.isNotEmpty() || simulatedGrades.isNotEmpty()
+            if (!isExpanded && (hasCollapsedMarks || showCollapsedRating)) {
+                val themeSettings by org.youschool.app.YouSchoolApp.instance.themeManager.themeSettings.collectAsState()
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Show simulated marks first
-                    simulatedGrades.take(2).forEach { sim ->
-                        GradeBadge(mark = sim.displayValue, weight = sim.weight, showWeightSuperscript = true)
-                    }
-                    val remainingReal = activeRealGrades.take(5 - simulatedGrades.take(2).size)
-                    remainingReal.forEach { g ->
-                        GradeBadge(mark = g.value, weight = g.weight, showWeightSuperscript = true)
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val totalWidthDp = maxWidth.value
+                    val ratingPillReserveDp = if (showCollapsedRating) {
+                        (34f + (item.rating!!.length * 7.2f)).coerceAtLeast(64f)
+                    } else 0f
+
+                    val allPreviewItems: List<Pair<String, Double>> = buildList {
+                        simulatedGrades.take(2).forEach { add(it.displayValue to it.weight) }
+                        activeRealGrades.take(5).forEach { add(it.value to it.weight) }
                     }
                     val totalDisplayCount = activeRealGrades.size + simulatedGrades.size
-                    val shownCount = simulatedGrades.take(2).size + remainingReal.size
-                    if (totalDisplayCount > shownCount) {
-                        Text(
-                            text = "+${totalDisplayCount - shownCount}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.padding(start = 2.dp)
-                        )
+
+                    fun estimateBadgeWidthDp(mark: String, weight: Double): Float {
+                        val hasWeightText = themeSettings.showGradeWeights && weight != 1.0
+                        val weightChars = if (hasWeightText) formatGradeWeight(weight).length else 0
+                        return 22f + mark.length * 10f + weightChars * 6.8f
+                    }
+
+                    val maxBadges = 5
+                    val gapDp = 6f
+                    var usedDp = 0f
+                    var fitCount = 0
+                    for (i in 0 until minOf(maxBadges, allPreviewItems.size)) {
+                        val (mark, weight) = allPreviewItems[i]
+                        val badgeW = estimateBadgeWidthDp(mark, weight)
+                        val remainingAfter = totalDisplayCount - (i + 1)
+                        val plusReserve = if (remainingAfter > 0) 32f else 0f
+                        val nextUsed = usedDp + (if (i > 0) gapDp else 0f) + badgeW
+                        if (i == 0 || nextUsed + plusReserve + ratingPillReserveDp <= totalWidthDp) {
+                            usedDp = nextUsed
+                            fitCount = i + 1
+                        } else {
+                            break
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            allPreviewItems.take(fitCount).forEach { (mark, weight) ->
+                                GradeBadge(mark = mark, weight = weight, showWeightSuperscript = true)
+                            }
+                            if (totalDisplayCount > fitCount) {
+                                Text(
+                                    text = "+${totalDisplayCount - fitCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(start = 2.dp)
+                                )
+                            }
+                        }
+
+                        if (showCollapsedRating) {
+                            SubjectRatingPill(rating = item.rating!!)
+                        }
                     }
                 }
             }
@@ -1163,6 +1227,23 @@ fun SubjectGradeCard(
                 Column(modifier = Modifier.padding(top = 12.dp)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(modifier = Modifier.height(8.dp))
+
+                    if (!hasSimulation && !item.rating.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Позиция в классе",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                            SubjectRatingPill(rating = item.rating)
+                        }
+                    }
 
                     // Simulation Banner if active
                     if (hasSimulation) {
@@ -1308,6 +1389,39 @@ fun SubjectGradeCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SubjectRatingPill(rating: String) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Leaderboard,
+                contentDescription = "Позиция в классе",
+                modifier = Modifier.size(13.dp),
+                tint = MaterialTheme.colorScheme.outline
+            )
+            Text(
+                text = rating,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
