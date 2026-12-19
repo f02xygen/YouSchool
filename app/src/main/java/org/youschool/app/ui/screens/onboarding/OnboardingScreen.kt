@@ -248,7 +248,7 @@ private fun StepThemeAndPalette(
                         color = MaterialTheme.colorScheme.primaryContainer
                     ) {
                         Text(
-                            text = "${settings.themeMode.title} • ${if (settings.isDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "Адаптивная" else settings.colorPalette.title}",
+                            text = "${settings.themeMode.title} • ${if (settings.isDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) "Адаптивная" else settings.colorPalette.title}",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -355,7 +355,7 @@ private fun StepThemeAndPalette(
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             Spacer(modifier = Modifier.height(10.dp))
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -368,44 +368,112 @@ private fun StepThemeAndPalette(
                         themeManager.setDynamicColorEnabled(!settings.isDynamicColor)
                     }
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(16.dp)
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            Icons.Rounded.ColorLens,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.ColorLens,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Адаптивная тема (Material You)",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Использовать цвета обоев устройства",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = settings.isDynamicColor,
+                            onCheckedChange = { enabled ->
+                                haptic.click()
+                                themeManager.setDynamicColorEnabled(enabled)
+                            }
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Адаптивная тема (Material You)",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Использовать цвета обоев устройства",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline
-                            )
+                    }
+
+                    if (settings.isDynamicColor) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                DynamicColorSource.entries.forEach { source ->
+                                    val isSelected = settings.dynamicColorSource == source
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            haptic.tick()
+                                            themeManager.setDynamicColorSource(source)
+                                        },
+                                        label = {
+                                            Text(
+                                                text = source.title,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        leadingIcon = if (isSelected) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                        } else null,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (settings.dynamicColorSource == DynamicColorSource.WALLPAPER) {
+                            val wallpaperPalette = rememberWallpaperPalette()
+                            if (wallpaperPalette != null) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Цвета обоев:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline
+                                    )
+                                    wallpaperPalette.accentCandidates.forEach { candidate ->
+                                        val isSeed = candidate == wallpaperPalette.seed
+                                        Box(
+                                            modifier = Modifier
+                                                .size(if (isSeed) 20.dp else 16.dp)
+                                                .clip(CircleShape)
+                                                .background(candidate)
+                                                .border(
+                                                    width = if (isSeed) 2.dp else 1.dp,
+                                                    color = if (isSeed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                                    shape = CircleShape
+                                                )
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                    Switch(
-                        checked = settings.isDynamicColor,
-                        onCheckedChange = { enabled ->
-                            haptic.click()
-                            themeManager.setDynamicColorEnabled(enabled)
-                        }
-                    )
                 }
             }
         }

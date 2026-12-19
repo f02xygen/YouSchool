@@ -409,11 +409,27 @@ fun YouSchoolTheme(
     }
     val isAmoled = settings.themeMode == AppThemeMode.AMOLED
 
-    val baseScheme = if (settings.isDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val context = LocalContext.current
-        if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        getStaticColorScheme(settings.colorPalette, isDark)
+    val baseScheme = when {
+        settings.isDynamicColor &&
+            settings.dynamicColorSource == DynamicColorSource.WALLPAPER &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 -> {
+            val wallpaperPalette = rememberWallpaperPalette()
+            if (wallpaperPalette != null) {
+                generateMaterial3ColorScheme(wallpaperPalette.seed, isDark)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val context = LocalContext.current
+                if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else {
+                getStaticColorScheme(settings.colorPalette, isDark)
+            }
+        }
+        settings.isDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            val context = LocalContext.current
+            if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        else -> {
+            getStaticColorScheme(settings.colorPalette, isDark)
+        }
     }
 
     val finalScheme = if (isAmoled) {

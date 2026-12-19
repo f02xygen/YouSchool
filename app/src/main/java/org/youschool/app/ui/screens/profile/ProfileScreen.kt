@@ -297,7 +297,7 @@ fun ProfileScreen(
 
                 ProfileSettingsSection.entries.forEach { section ->
                     val summary = when (section) {
-                        ProfileSettingsSection.APPEARANCE -> "${themeSettings.themeMode.title} · ${if (themeSettings.isDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "Адаптивная" else themeSettings.colorPalette.title}"
+                        ProfileSettingsSection.APPEARANCE -> "${themeSettings.themeMode.title} · ${if (themeSettings.isDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) "Адаптивная" else themeSettings.colorPalette.title}"
                         ProfileSettingsSection.NAVIGATION -> "Пунктов: ${themeSettings.bottomBarRoutes.size} · ${themeSettings.navBarStyle.title}"
                         ProfileSettingsSection.NOTIFICATIONS -> if (!themeSettings.areNotificationsEnabled) "Выключены" else
                             listOfNotNull(
@@ -387,7 +387,7 @@ fun ProfileScreen(
                         }
                     }
 
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                         Spacer(modifier = Modifier.height(14.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Spacer(modifier = Modifier.height(14.dp))
@@ -424,6 +424,82 @@ fun ProfileScreen(
                                     themeManager.setDynamicColorEnabled(enabled)
                                 }
                             )
+                        }
+
+                        if (themeSettings.isDynamicColor) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "Источник цветов",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    DynamicColorSource.entries.forEach { source ->
+                                        val isSelected = themeSettings.dynamicColorSource == source
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                haptic.tick()
+                                                themeManager.setDynamicColorSource(source)
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = source.title,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            leadingIcon = if (isSelected) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                            } else null,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (themeSettings.dynamicColorSource == DynamicColorSource.WALLPAPER) {
+                                val wallpaperPalette = rememberWallpaperPalette()
+                                Spacer(modifier = Modifier.height(10.dp))
+                                if (wallpaperPalette != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Цвета обоев:",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.outline
+                                        )
+                                        wallpaperPalette.accentCandidates.forEach { candidate ->
+                                            val isSeed = candidate == wallpaperPalette.seed
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(if (isSeed) 22.dp else 18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(candidate)
+                                                    .border(
+                                                        width = if (isSeed) 2.dp else 1.dp,
+                                                        color = if (isSeed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                                        shape = CircleShape
+                                                    )
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Текущие обои не передают палитру — используется запасная тема.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                            }
                         }
                     }
 

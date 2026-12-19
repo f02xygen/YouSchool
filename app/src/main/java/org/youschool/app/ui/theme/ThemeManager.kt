@@ -60,6 +60,11 @@ enum class PlannedWorkColorStyle(val title: String) {
     WEIGHT_GRADIENT("Градиент")
 }
 
+enum class DynamicColorSource(val title: String) {
+    WALLPAPER("Из обоев"),
+    SYSTEM("Системная")
+}
+
 data class GradeCustomColors(
     val color5: Color = Grade5Color,
     val color4: Color = Grade4Color,
@@ -90,6 +95,7 @@ data class WeightGradientSettings(
 data class ThemeSettings(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val isDynamicColor: Boolean = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S),
+    val dynamicColorSource: DynamicColorSource = DynamicColorSource.WALLPAPER,
     val colorPalette: AppColorPalette = AppColorPalette.BLUE,
     val isHapticFeedbackEnabled: Boolean = true,
     val isNavBarDragHapticEnabled: Boolean = true,
@@ -239,11 +245,14 @@ class ThemeManager(private val context: Context) {
         val showPlannedWorks = prefs.getBoolean("show_planned_lesson_works", true)
         val plannedStyleName = prefs.getString("planned_work_color_style", PlannedWorkColorStyle.MONOCHROME.name) ?: PlannedWorkColorStyle.MONOCHROME.name
         val plannedStyle = try { PlannedWorkColorStyle.valueOf(plannedStyleName) } catch (e: Exception) { PlannedWorkColorStyle.MONOCHROME }
+        val dynamicSourceName = prefs.getString("dynamic_color_source", DynamicColorSource.WALLPAPER.name) ?: DynamicColorSource.WALLPAPER.name
+        val dynamicSource = try { DynamicColorSource.valueOf(dynamicSourceName) } catch (e: Exception) { DynamicColorSource.WALLPAPER }
         val checkUpdates = prefs.getBoolean("check_for_updates", true)
 
         return ThemeSettings(
             themeMode = mode,
             isDynamicColor = isDynamic,
+            dynamicColorSource = dynamicSource,
             colorPalette = palette,
             isHapticFeedbackEnabled = haptic,
             isNavBarDragHapticEnabled = navBarDragHaptic,
@@ -302,6 +311,11 @@ class ThemeManager(private val context: Context) {
     fun setDynamicColorEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("is_dynamic_color", enabled).apply()
         _themeSettings.value = _themeSettings.value.copy(isDynamicColor = enabled)
+    }
+
+    fun setDynamicColorSource(source: DynamicColorSource) {
+        prefs.edit().putString("dynamic_color_source", source.name).apply()
+        _themeSettings.value = _themeSettings.value.copy(dynamicColorSource = source)
     }
 
     fun setColorPalette(palette: AppColorPalette) {
