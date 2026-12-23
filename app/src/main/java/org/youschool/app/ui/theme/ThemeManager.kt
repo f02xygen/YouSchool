@@ -105,6 +105,7 @@ data class ThemeSettings(
     val homeworkReminderMinute: Int = 8 * 60,
     val navBarStyle: NavigationBarStyle = NavigationBarStyle.STANDARD,
     val navBarBottomOffsetDp: Int = 16,
+    val isFrozenNavBarEnabled: Boolean = true,
     val bottomBarRoutes: List<String> = BottomBarConfig.defaults,
     val gradeColorMode: GradeColorMode = GradeColorMode.BY_VALUE,
     val gradeCustomColors: GradeCustomColors = GradeCustomColors(),
@@ -239,6 +240,7 @@ class ThemeManager(private val context: Context) {
         )
 
         val bottomOffset = prefs.getInt("nav_bar_bottom_offset", 16)
+        val isFrozenNavBar = prefs.getBoolean("nav_bar_frozen_effect", true)
         val showWeights = prefs.getBoolean("show_grade_weights", true)
         val weightPosName = prefs.getString("grade_weight_position", GradeWeightPosition.SUPERSCRIPT.name) ?: GradeWeightPosition.SUPERSCRIPT.name
         val weightPos = try { GradeWeightPosition.valueOf(weightPosName) } catch (e: Exception) { GradeWeightPosition.SUPERSCRIPT }
@@ -263,6 +265,7 @@ class ThemeManager(private val context: Context) {
             navBarStyle = navStyle,
             bottomBarRoutes = BottomBarConfig.normalize(prefs.getString("bottom_bar_routes", null)?.split(",") ?: BottomBarConfig.defaults),
             navBarBottomOffsetDp = bottomOffset,
+            isFrozenNavBarEnabled = isFrozenNavBar,
             gradeColorMode = gradeMode,
             gradeCustomColors = customColors,
             weightGradientSettings = gradientSettings,
@@ -382,6 +385,11 @@ class ThemeManager(private val context: Context) {
         val clamped = offsetDp.coerceIn(4, 48)
         prefs.edit().putInt("nav_bar_bottom_offset", clamped).apply()
         _themeSettings.value = _themeSettings.value.copy(navBarBottomOffsetDp = clamped)
+    }
+
+    fun setFrozenNavBarEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("nav_bar_frozen_effect", enabled).apply()
+        _themeSettings.value = _themeSettings.value.copy(isFrozenNavBarEnabled = enabled)
     }
 
     fun setGradeColorMode(mode: GradeColorMode) {

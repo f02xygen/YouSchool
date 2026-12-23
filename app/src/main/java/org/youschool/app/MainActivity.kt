@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -53,9 +54,16 @@ import org.youschool.app.core.auth.AuthPauseState
 import org.youschool.app.core.update.AppRelease
 import org.youschool.app.core.update.AppUpdateChecker
 import org.youschool.app.ui.components.AuthPauseBanner
+import org.youschool.app.ui.components.FrozenPillSnowfallOverlay
 import org.youschool.app.ui.components.OfflineBanner
 import org.youschool.app.ui.components.UpdateNotificationBanner
 import org.youschool.app.ui.components.WhatsNewDialog
+import org.youschool.app.ui.components.drawFrozenIceOverlay
+import org.youschool.app.ui.components.frozenActiveIndicatorColor
+import org.youschool.app.ui.components.frozenPillBackgroundBrush
+import org.youschool.app.ui.components.frozenPillBorderBrush
+import org.youschool.app.ui.components.frozenPillContainerColor
+import org.youschool.app.ui.components.isDarkSurfaceForIce
 import org.youschool.app.ui.screens.auth.EschoolCaptchaDialog
 import org.youschool.app.ui.screens.messages.MessagesScreen
 import org.youschool.app.ui.navigation.Screen
@@ -325,6 +333,7 @@ class MainActivity : ComponentActivity() {
                                 screens = bottomScreens,
                                 bottomOffsetDp = themeSettings.navBarBottomOffsetDp,
                                 dragHapticEnabled = themeSettings.isNavBarDragHapticEnabled,
+                                isFrozenEffectEnabled = themeSettings.isFrozenNavBarEnabled,
                                 onNavigate = onTabClick,
                                 modifier = Modifier.align(Alignment.BottomCenter)
                             )
@@ -426,6 +435,7 @@ fun FloatingPillNavigationBar(
     screens: List<Screen> = Screen.bottomNavScreens,
     bottomOffsetDp: Int = 16,
     dragHapticEnabled: Boolean = true,
+    isFrozenEffectEnabled: Boolean = true,
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -476,6 +486,39 @@ fun FloatingPillNavigationBar(
         return org.youschool.app.ui.navigation.BottomBarConfig.tabIndex(x, totalWidth, paddingPx, tabCount)
     }
 
+    val colorScheme = MaterialTheme.colorScheme
+    val isDarkSurface = colorScheme.isDarkSurfaceForIce()
+    val containerColor = if (isFrozenEffectEnabled) {
+        frozenPillContainerColor(colorScheme)
+    } else {
+        colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+    }
+    val pillBorderBrush = if (isFrozenEffectEnabled) {
+        frozenPillBorderBrush(colorScheme)
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                colorScheme.onSurface.copy(alpha = 0.18f),
+                colorScheme.onSurface.copy(alpha = 0.05f)
+            )
+        )
+    }
+    val pillBackgroundBrush = if (isFrozenEffectEnabled) {
+        frozenPillBackgroundBrush(colorScheme)
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                colorScheme.surfaceContainerHighest.copy(alpha = 0.88f),
+                colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+            )
+        )
+    }
+    val activeIndicatorColor = if (isFrozenEffectEnabled) {
+        frozenActiveIndicatorColor(colorScheme)
+    } else {
+        colorScheme.primaryContainer
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -490,17 +533,12 @@ fun FloatingPillNavigationBar(
     ) {
         Surface(
             shape = RoundedCornerShape(32.dp),
-            tonalElevation = 4.dp,
+            tonalElevation = if (isFrozenEffectEnabled) 2.dp else 4.dp,
             shadowElevation = 10.dp,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+            color = containerColor,
             border = BorderStroke(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
-                    )
-                )
+                width = if (isFrozenEffectEnabled) 1.25.dp else 1.dp,
+                brush = pillBorderBrush
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -629,20 +667,13 @@ fun FloatingPillNavigationBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.88f),
-                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
-                            )
-                        )
-                    )
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .background(brush = pillBackgroundBrush)
             ) {
                 // Single fluid sliding background indicator!
                 if (innerWidthPx > 0f && screens.any { it.route == currentRoute }) {
                     Box(
                         modifier = Modifier
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
                             .offset {
                                 val currentLeft = if (isDragging) dragOffsetPx else pillOffsetAnimatable.value
                                 IntOffset(currentLeft.roundToInt(), 0)
@@ -650,7 +681,16 @@ fun FloatingPillNavigationBar(
                             .width(with(density) { capsuleWidthPx.toDp() })
                             .height(48.dp)
                             .clip(RoundedCornerShape(22.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .background(activeIndicatorColor)
+                    )
+                }
+
+                // Semi-transparent frost, edge cracks, and top snow sheen beneath crisp tab icons
+                if (isFrozenEffectEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .drawFrozenIceOverlay(isDark = isDarkSurface)
                     )
                 }
 
@@ -658,6 +698,7 @@ fun FloatingPillNavigationBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
                         .height(48.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -718,6 +759,15 @@ fun FloatingPillNavigationBar(
                     }
                 }
             }
+        }
+
+        if (isFrozenEffectEnabled) {
+            FrozenPillSnowfallOverlay(
+                isDark = isDarkSurface,
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { clip = false }
+            )
         }
     }
 }
